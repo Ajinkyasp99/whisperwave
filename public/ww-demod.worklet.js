@@ -1,4 +1,3 @@
-/* eslint-disable */
 /**
  * WhisperWave CSS demodulator - AudioWorklet physical layer.
  *
@@ -122,9 +121,109 @@ function makeFFT(n) {
   };
 }
 
+/**
+ * Streaming sample-rate converter from the device rate to the link rate.
+ *
+ * Every profile is defined at one fixed link rate so that devices running at
+ * 44.1 and 48 kHz agree on the chip rate exactly; this is the receive-side
+ * edge where the microphone's rate is converted. It is the same Kaiser-windowed
+ * sinc as `designResampler` in src/dsp/resample.ts - keep the two in step.
+ *
+ * Output sample j is the input evaluated at time j * inRate / outRate. The
+ * history ring starts zeroed, so the first few outputs simply read silence.
+ */
+const RS_HALF = 32;
+const RS_PHASES = 1024;
+const RS_BETA = 7;
+/** Rebase the timeline long before 32-bit ring indexing could overflow. */
+const RS_REBASE = 1 << 28;
+
+function besselI0(x) {
+  let sum = 1;
+  let term = 1;
+  const q = (x * x) / 4;
+  for (let k = 1; k < 40; k++) {
+    term *= q / (k * k);
+    sum += term;
+    if (term < 1e-12 * sum) break;
+  }
+  return sum;
+}
+
+class WWResampler {
+  constructor(inRate, outRate) {
+    this.step = inRate / outRate;
+    const scale = Math.min(1, outRate / inRate);
+    this.half = Math.ceil(RS_HALF / scale);
+    this.taps = 2 * this.half;
+    const cutoff = 0.5 * scale;
+    const i0Beta = besselI0(RS_BETA);
+    this.table = new Float32Array((RS_PHASES + 1) * this.taps);
+    for (let p = 0; p <= RS_PHASES; p++) {
+      const frac = p / RS_PHASES;
+      const row = p * this.taps;
+      let sum = 0;
+      for (let k = 0; k < this.taps; k++) {
+        const x = frac - (k - this.half + 1);
+        const arg = 2 * cutoff * x;
+        const sinc = arg === 0 ? 1 : Math.sin(Math.PI * arg) / (Math.PI * arg);
+        const r = x / this.half;
+        const w = Math.abs(r) >= 1 ? 0 : besselI0(RS_BETA * Math.sqrt(1 - r * r)) / i0Beta;
+        const v = 2 * cutoff * sinc * w;
+        this.table[row + k] = v;
+        sum += v;
+      }
+      for (let k = 0; k < this.taps; k++) this.table[row + k] /= sum;
+    }
+    // Room for the kernel plus a generous render quantum either side.
+    this.ringLen = nextPow2(this.taps + 8192);
+    this.ringMask = this.ringLen - 1;
+    this.ring = new Float32Array(this.ringLen);
+    this.count = 0; // input samples written so far
+    this.t = 0; // input-time position of the next output sample
+    this.out = new Float32Array(Math.ceil(256 / this.step) + 8);
+  }
+
+  /** Consume one block; returns how many samples were written to `this.out`. */
+  process(input) {
+    const n = input.length;
+    for (let i = 0; i < n; i++) this.ring[(this.count + i) & this.ringMask] = input[i];
+    this.count += n;
+
+    const need = Math.ceil(n / this.step) + 2;
+    if (this.out.length < need) this.out = new Float32Array(need * 2);
+
+    const half = this.half;
+    const taps = this.taps;
+    const table = this.table;
+    const ring = this.ring;
+    const mask = this.ringMask;
+    let produced = 0;
+    while (Math.floor(this.t) + half < this.count) {
+      const base = Math.floor(this.t);
+      const row = Math.round((this.t - base) * RS_PHASES) * taps;
+      const first = base - half + 1;
+      let acc = 0;
+      for (let k = 0; k < taps; k++) acc += ring[(first + k) & mask] * table[row + k];
+      this.out[produced++] = acc;
+      this.t += this.step;
+    }
+
+    if (this.count > RS_REBASE) {
+      // Shift by a whole number of rings so every stored index still lands
+      // on the same slot.
+      const shift = RS_REBASE - (RS_REBASE % this.ringLen);
+      this.count -= shift;
+      this.t -= shift;
+    }
+    return produced;
+  }
+}
+
 class WWDemodCore {
   /**
-   * @param {object} cfg  sampleRate, fc, decim, N, sf, preamble, fir,
+   * @param {object} cfg  sampleRate (the link rate), inputRate (the device
+   *                      rate, if different), fc, decim, N, sf, preamble, fir,
    *                      upRe/upIm/downRe/downIm, thresholdDb, minPreamblePeaks,
    *                      maxSymbols
    * @param {(msg: object) => void} emit
@@ -132,6 +231,8 @@ class WWDemodCore {
   constructor(cfg, emit) {
     this.emit = emit;
     this.sampleRate = cfg.sampleRate;
+    this.resampler =
+      cfg.inputRate && cfg.inputRate !== cfg.sampleRate ? new WWResampler(cfg.inputRate, cfg.sampleRate) : null;
     this.fc = cfg.fc;
     this.decim = cfg.decim;
     this.N = cfg.N;
@@ -236,8 +337,12 @@ class WWDemodCore {
     }
   }
 
-  /** Feed one render quantum of microphone samples. */
+  /** Feed one render quantum of microphone samples, at the device rate. */
   push(input) {
+    if (this.resampler) {
+      const produced = this.resampler.process(input);
+      input = this.resampler.out.subarray(0, produced);
+    }
     const n = input.length;
     let sumSq = 0;
     for (let i = 0; i < n; i++) {
@@ -802,7 +907,8 @@ if (typeof AudioWorkletProcessor !== 'undefined') {
     constructor(options) {
       super();
       const cfg = options.processorOptions;
-      this.core = new WWDemodCore({ ...cfg, sampleRate: cfg.sampleRate || sampleRate }, (msg) =>
+      // `sampleRate` here is the AudioWorkletGlobalScope's: the device rate.
+      this.core = new WWDemodCore({ ...cfg, inputRate: sampleRate, sampleRate: cfg.sampleRate || sampleRate }, (msg) =>
         this.port.postMessage(msg),
       );
       this.port.onmessage = (e) => {
@@ -821,3 +927,4 @@ if (typeof AudioWorkletProcessor !== 'undefined') {
 }
 
 globalThis.WWDemodCore = WWDemodCore;
+globalThis.WWResampler = WWResampler;

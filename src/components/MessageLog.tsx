@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { PROFILES } from '../dsp/profiles';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore, type Received } from '../store/useStore';
 import { Button, Panel, PanelTitle } from './ui';
 import {
@@ -124,7 +125,14 @@ function Row({ m }: { m: Received }) {
 }
 
 export function MessageLog({ className = '' }: { className?: string } = {}) {
-  const { messages, clearMessages, searchQuery, setSearchQuery } = useStore();
+  const { messages, clearMessages, searchQuery, setSearchQuery } = useStore(
+    useShallow((s) => ({
+      messages: s.messages,
+      clearMessages: s.clearMessages,
+      searchQuery: s.searchQuery,
+      setSearchQuery: s.setSearchQuery,
+    })),
+  );
 
   const filteredMessages = messages.filter((m) =>
     searchQuery ? m.text.toLowerCase().includes(searchQuery.toLowerCase()) : true

@@ -88,7 +88,8 @@ export function GuideModal({ isOpen, onClose }: { isOpen: boolean; onClose: () =
             writing system and its function words, entirely offline — and rendered in the language you chose. Where
             the browser offers an on-device translation model, the translation happens locally and nothing leaves the
             device; where it does not, the language is still named and the original is shown unchanged rather than
-            being sent to some server.
+            being sent to some server. The one exception is live room translation: most browsers recognise speech on
+            their vendor's servers, so the app asks before sending any room audio.
           </p>
         </div>
 

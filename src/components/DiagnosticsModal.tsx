@@ -1,10 +1,22 @@
 import { Modal, Badge } from './ui';
 import { engine } from '../audio/engine';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store/useStore';
+import { LINK_SAMPLE_RATE } from '../dsp/profiles';
 import { Activity, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 export function DiagnosticsModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
-  const { sampleRate, listening, phase, snrDb, noiseDb, level } = useStore();
+  const { sampleRate, listening, phase, snrDb, noiseDb, level, doaAvailable } = useStore(
+    useShallow((s) => ({
+      sampleRate: s.sampleRate,
+      listening: s.listening,
+      phase: s.phase,
+      snrDb: s.snrDb,
+      noiseDb: s.noiseDb,
+      level: s.level,
+      doaAvailable: s.doaAvailable,
+    })),
+  );
   const isSecure = typeof window !== 'undefined' && window.isSecureContext;
   const hasWorklet = typeof AudioWorklet !== 'undefined';
   const hasMedia = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
@@ -46,7 +58,9 @@ export function DiagnosticsModal({ isOpen, onClose }: { isOpen: boolean; onClose
 
             <div className="flex items-center justify-between rounded-lg bg-black/30 p-2.5 border border-white/[0.05]">
               <span className="text-white/60">Hardware Sample Rate:</span>
-              <span className="num font-bold text-cyan-300">{(sampleRate / 1000).toFixed(1)} kHz</span>
+              <span className="num font-bold text-cyan-300">
+                {sampleRate ? `${(sampleRate / 1000).toFixed(1)} kHz` : 'Not started'}
+              </span>
             </div>
           </div>
         </div>
@@ -91,21 +105,29 @@ export function DiagnosticsModal({ isOpen, onClose }: { isOpen: boolean; onClose
             <div className="rounded-lg bg-black/30 p-2.5 border border-white/[0.05]">
               <div className="text-[0.65rem] text-white/40 uppercase">Voice Processing Filter</div>
               <div className="mt-1 text-xs font-medium text-emerald-300">
-                {micReport?.echoCancellation || micReport?.noiseSuppression ? 'Warning: Active' : 'Bypassed (Clean)'}
+                {!micReport
+                  ? '—'
+                  : micReport.echoCancellation || micReport.noiseSuppression || micReport.autoGainControl
+                  ? 'Warning: Active'
+                  : 'Bypassed (Clean)'}
               </div>
             </div>
 
             <div className="rounded-lg bg-black/30 p-2.5 border border-white/[0.05]">
-              <div className="text-[0.65rem] text-white/40 uppercase">Spatial DOA Engine</div>
-              <div className="mt-1 text-xs font-semibold text-cyan-300">
-                Acoustic Phase Correlator
+              <div className="text-[0.65rem] text-white/40 uppercase">Direction Finding</div>
+              <div className="mt-1 text-xs font-semibold text-white/80">
+                {!listening ? '—' : doaAvailable ? 'Experimental (stereo L/R)' : 'Unavailable (mono microphone)'}
               </div>
             </div>
 
             <div className="rounded-lg bg-black/30 p-2.5 border border-white/[0.05]">
-              <div className="text-[0.65rem] text-white/40 uppercase">Full Duplex Mode</div>
-              <div className="mt-1 text-xs font-semibold text-emerald-300">
-                Simultaneous TX/RX Active
+              <div className="text-[0.65rem] text-white/40 uppercase">Link Sample Rate</div>
+              <div className="mt-1 text-xs font-semibold text-white/80">
+                {!sampleRate
+                  ? `${LINK_SAMPLE_RATE / 1000} kHz`
+                  : sampleRate === LINK_SAMPLE_RATE
+                  ? `${LINK_SAMPLE_RATE / 1000} kHz (native)`
+                  : `${LINK_SAMPLE_RATE / 1000} kHz (resampled from ${(sampleRate / 1000).toFixed(1)})`}
               </div>
             </div>
           </div>

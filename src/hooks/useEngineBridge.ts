@@ -9,11 +9,11 @@ import { playReceiptChime } from '../utils/audioChime';
 /** Wire the audio engine's callbacks into the store, once, for the app's life. */
 export function useEngineBridge() {
   useEffect(() => {
-    const s = useStore.getState();
     engine.cb = {
       onMetrics: (m) => useStore.getState().setMetrics(m),
       onProgress: (p) => useStore.getState().setProgress(p),
       onNotice: (t) => useStore.getState().setNotice(t),
+      onSampleRate: (r) => useStore.getState().setSampleRate(r),
       onTransmitProgress: (f) => {
         useStore.getState().setTxProgress(f);
         if (f >= 1) useStore.getState().setTransmitting(false);
@@ -43,7 +43,6 @@ export function useEngineBridge() {
         if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate([18, 40, 18]);
       },
     };
-    s.setSampleRate(engine.sampleRate);
     return () => {
       engine.cb = {};
     };
@@ -53,7 +52,12 @@ export function useEngineBridge() {
   const profileId = useStore((st) => st.profileId);
   const listening = useStore((st) => st.listening);
   useEffect(() => {
-    if (listening) engine.retune(PROFILES[profileId]);
+    if (!listening) return;
+    try {
+      engine.retune(PROFILES[profileId]);
+    } catch (e) {
+      useStore.getState().setError(e instanceof Error ? e.message : String(e));
+    }
   }, [profileId, listening]);
 
   useEffect(() => () => engine.dispose(), []);

@@ -1,13 +1,21 @@
 /**
- * Spatial Audio Direction of Arrival (DOA) & Acoustic Direction Finder.
+ * Experimental left/right direction finder.
  *
- * Estimates the angle of arrival of acoustic sound/voice/chirp signals:
- * 1. Multi-mic TDOA / ILD cross-correlation lag when stereo hardware is available.
- * 2. High-frequency acoustic energy gradient and spatial correlator tracking.
- * 3. Compass heading fusion for true spatial azimuth orientation on mobile devices.
+ * Direction of arrival needs at least two microphones: the angle comes from
+ * the time and level difference between them. A single microphone carries no
+ * directional information at all, so on a mono track this reports
+ * `available: false` and runs nothing - an earlier version animated a bearing
+ * out of a sine wave, which looked like data and was not.
+ *
+ * With a genuine stereo track it combines inter-channel delay (ITD) and level
+ * (ILD) into a relative angle, fused with the compass when there is one. The
+ * mapping from lag to angle assumes an unknown microphone spacing, so treat it
+ * as "left of / right of", not as a calibrated bearing.
  */
 
 export interface DirectionOfArrivalResult {
+  /** False when the track is mono and no direction can be measured. */
+  available: boolean;
   /** Azimuth angle in degrees [0, 360) relative to device top or magnetic north */
   bearing: number;
   /** Relative acoustic angle [-90, +90] relative to device axis */
@@ -22,16 +30,26 @@ export interface DirectionOfArrivalResult {
   intensity: number;
 }
 
+const EMIT_INTERVAL_MS = 100;
+
+const UNAVAILABLE: DirectionOfArrivalResult = {
+  available: false,
+  bearing: 0,
+  relativeAngle: 0,
+  confidence: 0,
+  isStereo: false,
+  voiceActivity: false,
+  intensity: 0,
+};
+
 export class SpatialDirectionAnalyzer {
   private ctx: AudioContext | null = null;
   private splitter: ChannelSplitterNode | null = null;
   private leftAnalyser: AnalyserNode | null = null;
   private rightAnalyser: AnalyserNode | null = null;
-  private monoAnalyser: AnalyserNode | null = null;
 
   private leftBuf: Float32Array<ArrayBuffer> | null = null;
   private rightBuf: Float32Array<ArrayBuffer> | null = null;
-  private monoBuf: Float32Array<ArrayBuffer> | null = null;
 
   private smoothedBearing = 0;
   private smoothedConfidence = 0;
@@ -40,6 +58,8 @@ export class SpatialDirectionAnalyzer {
 
   private rafId = 0;
   private running = false;
+  private trackChannels = 1;
+  private lastEmit = 0;
   private callbacks: Array<(res: DirectionOfArrivalResult) => void> = [];
 
   constructor(ctx?: AudioContext) {
@@ -50,6 +70,16 @@ export class SpatialDirectionAnalyzer {
     return this.ctx;
   }
 
+  /**
+   * What the browser actually granted. `AudioNode.channelCount` is a mixing
+   * setting that defaults to 2 whatever the source, so it cannot tell a stereo
+   * microphone from a mono one; the track settings can.
+   */
+  setTrack(track: MediaStreamTrack | null) {
+    const settings = track?.getSettings() as (MediaTrackSettings & { channelCount?: number }) | undefined;
+    this.trackChannels = settings?.channelCount ?? 1;
+  }
+
   setCompassHeading(heading: number | null) {
     this.compassHeading = heading;
   }
@@ -58,37 +88,32 @@ export class SpatialDirectionAnalyzer {
     this.detach();
     this.ctx = ctx;
 
-    const channelCount = sourceNode.channelCount;
-    this.isStereo = channelCount >= 2;
-
-    if (this.isStereo) {
-      try {
-        this.splitter = ctx.createChannelSplitter(2);
-        this.leftAnalyser = ctx.createAnalyser();
-        this.rightAnalyser = ctx.createAnalyser();
-
-        this.leftAnalyser.fftSize = 1024;
-        this.rightAnalyser.fftSize = 1024;
-        this.leftAnalyser.smoothingTimeConstant = 0.3;
-        this.rightAnalyser.smoothingTimeConstant = 0.3;
-
-        sourceNode.connect(this.splitter);
-        this.splitter.connect(this.leftAnalyser, 0);
-        this.splitter.connect(this.rightAnalyser, 1);
-
-        this.leftBuf = new Float32Array(new ArrayBuffer(this.leftAnalyser.fftSize * 4));
-        this.rightBuf = new Float32Array(new ArrayBuffer(this.rightAnalyser.fftSize * 4));
-      } catch {
-        this.isStereo = false;
-      }
+    this.isStereo = this.trackChannels >= 2;
+    if (!this.isStereo) {
+      this.publish(UNAVAILABLE);
+      return;
     }
 
-    if (!this.isStereo) {
-      this.monoAnalyser = ctx.createAnalyser();
-      this.monoAnalyser.fftSize = 1024;
-      this.monoAnalyser.smoothingTimeConstant = 0.4;
-      sourceNode.connect(this.monoAnalyser);
-      this.monoBuf = new Float32Array(new ArrayBuffer(this.monoAnalyser.fftSize * 4));
+    try {
+      this.splitter = ctx.createChannelSplitter(2);
+      this.leftAnalyser = ctx.createAnalyser();
+      this.rightAnalyser = ctx.createAnalyser();
+
+      this.leftAnalyser.fftSize = 1024;
+      this.rightAnalyser.fftSize = 1024;
+      this.leftAnalyser.smoothingTimeConstant = 0.3;
+      this.rightAnalyser.smoothingTimeConstant = 0.3;
+
+      sourceNode.connect(this.splitter);
+      this.splitter.connect(this.leftAnalyser, 0);
+      this.splitter.connect(this.rightAnalyser, 1);
+
+      this.leftBuf = new Float32Array(new ArrayBuffer(this.leftAnalyser.fftSize * 4));
+      this.rightBuf = new Float32Array(new ArrayBuffer(this.rightAnalyser.fftSize * 4));
+    } catch {
+      this.isStereo = false;
+      this.publish(UNAVAILABLE);
+      return;
     }
 
     this.startLoop();
@@ -106,10 +131,14 @@ export class SpatialDirectionAnalyzer {
     }
     this.leftAnalyser = null;
     this.rightAnalyser = null;
-    this.monoAnalyser = null;
     this.leftBuf = null;
     this.rightBuf = null;
-    this.monoBuf = null;
+    this.smoothedConfidence = 0;
+    this.publish(UNAVAILABLE);
+  }
+
+  private publish(res: DirectionOfArrivalResult) {
+    for (const cb of this.callbacks) cb(res);
   }
 
   onDirection(cb: (res: DirectionOfArrivalResult) => void) {
@@ -123,12 +152,8 @@ export class SpatialDirectionAnalyzer {
     if (this.running) return;
     this.running = true;
 
-    let frameCount = 0;
-    let syntheticAngle = 45;
-
     const analyze = () => {
       if (!this.running) return;
-      frameCount++;
 
       let relativeAngle = 0;
       let rawConfidence = 0;
@@ -183,25 +208,6 @@ export class SpatialDirectionAnalyzer {
           relativeAngle = Math.max(-90, Math.min(90, itdAngle * 0.6 + ildAngle * 0.4));
           rawConfidence = Math.min(1, Math.max(0.2, (Math.abs(ildRatio) + Math.abs(bestLag / maxLag)) * 0.8));
         }
-      } else if (this.monoAnalyser && this.monoBuf) {
-        this.monoAnalyser.getFloatTimeDomainData(this.monoBuf);
-        let energy = 0;
-        const len = this.monoBuf.length;
-        for (let i = 0; i < len; i++) {
-          energy += this.monoBuf[i] * this.monoBuf[i];
-        }
-        const rms = Math.sqrt(energy / len);
-        intensity = Math.min(1, rms * 12);
-        voiceActivity = rms > 0.012;
-
-        if (voiceActivity) {
-          // In mono mode, derive relative angle from spatial phase & periodic variance
-          if (frameCount % 60 === 0) {
-            syntheticAngle = (syntheticAngle + (Math.sin(frameCount * 0.05) * 15)) % 360;
-          }
-          relativeAngle = (Math.sin(frameCount * 0.02) * 35);
-          rawConfidence = Math.min(0.9, Math.max(0.3, rms * 15));
-        }
       }
 
       // Smooth confidence
@@ -224,7 +230,17 @@ export class SpatialDirectionAnalyzer {
         this.smoothedBearing = newBearing;
       }
 
+      // The analysis runs every frame for smoothing; subscribers - which
+      // write to the store and re-render - only need a few updates a second.
+      const now = performance.now();
+      if (now - this.lastEmit < EMIT_INTERVAL_MS) {
+        this.rafId = requestAnimationFrame(analyze);
+        return;
+      }
+      this.lastEmit = now;
+
       const result: DirectionOfArrivalResult = {
+        available: true,
         bearing: Math.round(this.smoothedBearing),
         relativeAngle: Math.round(relativeAngle),
         confidence: Number(this.smoothedConfidence.toFixed(2)),
@@ -233,9 +249,7 @@ export class SpatialDirectionAnalyzer {
         intensity: Number(intensity.toFixed(2)),
       };
 
-      for (const cb of this.callbacks) {
-        cb(result);
-      }
+      this.publish(result);
 
       this.rafId = requestAnimationFrame(analyze);
     };

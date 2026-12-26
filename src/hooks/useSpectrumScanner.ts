@@ -29,8 +29,6 @@ export function useSpectrumScanner() {
   const setListening = useStore((s) => s.setListening);
   const setError = useStore((s) => s.setError);
   const setNotice = useStore((s) => s.setNotice);
-  const setSampleRate = useStore((s) => s.setSampleRate);
-  const sampleRate = useStore((s) => s.sampleRate);
 
   const [frame, setFrame] = useState<ScanFrame | null>(null);
   const lastLockAt = useRef(0);
@@ -38,10 +36,10 @@ export function useSpectrumScanner() {
   const bands = useMemo<ProfileBand[]>(
     () =>
       PROFILE_ORDER.map((id) => {
-        const params = deriveParams(PROFILES[id], sampleRate);
+        const params = deriveParams(PROFILES[id]);
         return { id, name: PROFILES[id].name, low: params.bandLow, high: params.bandHigh };
       }),
-    [sampleRate],
+    [],
   );
 
   useEffect(() => spectrumScanner.onFrame(setFrame), []);
@@ -55,7 +53,6 @@ export function useSpectrumScanner() {
       await engine.startScanning(bands);
       spectrumScanner.setSquelchDb(squelchDb);
       spectrumScanner.setMode(scanMode);
-      setSampleRate(engine.sampleRate);
       setScanning(true);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -65,7 +62,7 @@ export function useSpectrumScanner() {
           : `Could not open the microphone: ${msg}`,
       );
     }
-  }, [bands, scanMode, squelchDb, setError, setSampleRate, setScanning]);
+  }, [bands, scanMode, squelchDb, setError, setScanning]);
 
   const stop = useCallback(() => {
     engine.stopScanning();

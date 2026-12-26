@@ -1,4 +1,5 @@
 import { PROFILES, deriveParams } from '../dsp/profiles';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store/useStore';
 
 /**
@@ -6,7 +7,12 @@ import { useStore } from '../store/useStore';
  * chrome and lays this out on clean white paper instead.
  */
 export function Receipt() {
-  const { messages, sampleRate } = useStore();
+  const { messages, sampleRate } = useStore(
+    useShallow((s) => ({
+      messages: s.messages,
+      sampleRate: s.sampleRate,
+    })),
+  );
   if (messages.length === 0) return null;
 
   return (
@@ -17,7 +23,7 @@ export function Receipt() {
         </h1>
         <div style={{ fontSize: '10px', marginTop: '6px', color: '#444', display: 'flex', justifyContent: 'space-between' }}>
           <span>TIMESTAMP: {new Date().toLocaleString()}</span>
-          <span>DEVICE DSP: {(sampleRate / 1000).toFixed(1)} kHz</span>
+          <span>DEVICE DSP: {sampleRate ? `${(sampleRate / 1000).toFixed(1)} kHz` : 'n/a'}</span>
           <span>INTEGRITY: CRC-16 + RS(GF256)</span>
         </div>
       </div>
@@ -28,7 +34,7 @@ export function Receipt() {
           .reverse()
           .map((m, idx) => {
             const profile = PROFILES[m.profileId];
-            const params = deriveParams(profile, sampleRate);
+            const params = deriveParams(profile);
             return (
               <div key={m.id} style={{ borderBottom: '1px dashed #bbb', paddingBottom: '12px' }}>
                 <div style={{ fontSize: '10px', color: '#555', display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>

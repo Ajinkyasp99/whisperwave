@@ -23,6 +23,8 @@ interface Recognition {
   continuous: boolean;
   interimResults: boolean;
   maxAlternatives: number;
+  /** Chrome 139+: keep recognition on the device. Absent elsewhere. */
+  processLocally?: boolean;
   start(): void;
   stop(): void;
   abort(): void;
@@ -30,7 +32,17 @@ interface Recognition {
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
 }
-type RecognitionCtor = new () => Recognition;
+type RecognitionCtor = (new () => Recognition) & {
+  /** Chrome 139+: whether a language can be recognised without the network. */
+  available?: (opts: { langs: string[]; processLocally: boolean }) => Promise<string>;
+};
+
+/**
+ * Where the room's speech is recognised. Only Chrome's newest builds can do it
+ * on-device; everywhere else the browser streams microphone audio to its
+ * vendor's speech service, which the user has to be told before it starts.
+ */
+export type SpeechMode = 'checking' | 'local' | 'cloud' | 'unsupported';
 
 function recognitionCtor(): RecognitionCtor | null {
   const w = globalThis as unknown as Record<string, unknown>;
@@ -60,6 +72,7 @@ export function useLiveTranslate() {
   const ambientLang = useStore((s) => s.ambientLang);
   const ambientListening = useStore((s) => s.ambientListening);
   const setAmbientListening = useStore((s) => s.setAmbientListening);
+  const setAmbientLang = useStore((s) => s.setAmbientLang);
 
   const [status, setStatus] = useState<EngineStatus | null>(null);
   const [downloadPct, setDownloadPct] = useState<number | null>(null);
@@ -72,6 +85,23 @@ export function useLiveTranslate() {
   const wantAmbient = useRef(false);
 
   const speechSupported = typeof window !== 'undefined' && recognitionCtor() !== null;
+  const [speechMode, setSpeechMode] = useState<SpeechMode>(speechSupported ? 'checking' : 'unsupported');
+
+  useEffect(() => {
+    const Ctor = recognitionCtor();
+    if (!Ctor) return;
+    let alive = true;
+    const speech = (languageOf(ambientLang) ?? LANGUAGES[0]).speech;
+    const probe = typeof Ctor.available === 'function'
+      ? Ctor.available({ langs: [speech], processLocally: true }).catch(() => 'unavailable')
+      : Promise.resolve('unavailable');
+    void probe.then((a) => {
+      if (alive) setSpeechMode(a === 'available' ? 'local' : 'cloud');
+    });
+    return () => {
+      alive = false;
+    };
+  }, [ambientLang]);
 
   /* ------------------------------- pipeline ------------------------------ */
 
@@ -156,6 +186,7 @@ export function useLiveTranslate() {
     r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 1;
+    if (speechMode === 'local') r.processLocally = true;
 
     r.onresult = (e) => {
       let live = '';
@@ -179,6 +210,8 @@ export function useLiveTranslate() {
       setSpeechError(
         e.error === 'not-allowed'
           ? 'Microphone access for speech recognition was denied.'
+          : e.error === 'network'
+          ? "This browser's speech recognition runs on its vendor's servers and needs a network connection."
           : `Speech recognition error: ${e.error}`,
       );
     };
@@ -208,16 +241,25 @@ export function useLiveTranslate() {
       wantAmbient.current = false;
       setSpeechError(err instanceof Error ? err.message : 'Could not start speech recognition.');
     }
-  }, [ambientLang, enqueue, setAmbientListening]);
+  }, [ambientLang, enqueue, setAmbientListening, speechMode]);
 
-  // Switching language mid-session needs a fresh recogniser.
+  // The restart below fires after the language change has re-rendered, so it
+  // must call the recogniser factory built for the new language.
+  const startAmbientRef = useRef(startAmbient);
   useEffect(() => {
-    if (!ambientListening) return;
-    stopAmbient();
-    const t = window.setTimeout(startAmbient, 120);
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ambientLang]);
+    startAmbientRef.current = startAmbient;
+  });
+
+  /** Switching language mid-session needs a fresh recogniser. */
+  const changeAmbientLang = useCallback(
+    (code: string) => {
+      const wasRunning = recognition.current !== null;
+      if (wasRunning) stopAmbient();
+      setAmbientLang(code);
+      if (wasRunning) window.setTimeout(() => startAmbientRef.current(), 120);
+    },
+    [setAmbientLang, stopAmbient],
+  );
 
   useEffect(() => () => stopAmbient(), [stopAmbient]);
 
@@ -251,9 +293,11 @@ export function useLiveTranslate() {
     interim,
     speechError,
     speechSupported,
+    speechMode,
     ambientListening,
     startAmbient,
     stopAmbient,
+    changeAmbientLang,
     retranslate,
   };
 }

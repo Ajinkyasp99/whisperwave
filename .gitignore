@@ -6,4 +6,5 @@ dist-ssr
 .vite
 .agents
 .agents/
-mcp_config.json
+mcp_config.json 
+dev-dist

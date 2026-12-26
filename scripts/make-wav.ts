@@ -2,14 +2,18 @@
 import { writeFileSync } from 'node:fs';
 import { PROFILES, deriveParams, type ProfileId } from '../src/dsp/profiles';
 import { renderTransmission } from '../src/dsp/modulator';
+import { resampleBuffer } from '../src/dsp/resample';
 
 const id = (process.argv[2] || 'stealth') as ProfileId;
 const text = process.argv[3] || 'hello from the air';
 const out = process.argv[4] || 'fake-mic.wav';
 const rate = Number(process.argv[5] || 48000);
 
-const params = deriveParams(PROFILES[id], rate);
-const tx = renderTransmission(new TextEncoder().encode(text), params, { volume: 0.85, drive: 1 });
+// Rendered at the link rate and converted to the file's rate, exactly as the
+// app converts to the device rate before playback.
+const params = deriveParams(PROFILES[id]);
+const rendered = renderTransmission(new TextEncoder().encode(text), params, { volume: 0.85, drive: 1 });
+const tx = { samples: resampleBuffer(rendered.samples, params.sampleRate, rate) };
 
 // Lead-in silence so the receiver settles its noise floor before the preamble,
 // plus a tail so Chrome's looping does not butt frames together.
