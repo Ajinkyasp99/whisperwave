@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { LANGUAGES, isRtl, languageOf } from '../i18n/languages';
 import { useLiveTranslate } from '../hooks/useLiveTranslate';
 import { useStore, type TranslationEntry } from '../store/useStore';
@@ -31,16 +32,27 @@ export function TranslatePanel() {
     interim,
     speechError,
     speechSupported,
+    speechMode,
     ambientListening,
     startAmbient,
     stopAmbient,
+    changeAmbientLang,
     retranslate,
   } = useLiveTranslate();
+
+  // Cloud recognition streams room audio off the device, so it needs an
+  // explicit yes once per session before the first start.
+  const [cloudConsent, setCloudConsent] = useState(false);
+  const [askingConsent, setAskingConsent] = useState(false);
+  const toggleAmbient = () => {
+    if (ambientListening) return stopAmbient();
+    if (speechMode === 'cloud' && !cloudConsent) return setAskingConsent(true);
+    startAmbient();
+  };
 
   const targetLang = useStore((s) => s.targetLang);
   const setTargetLang = useStore((s) => s.setTargetLang);
   const ambientLang = useStore((s) => s.ambientLang);
-  const setAmbientLang = useStore((s) => s.setAmbientLang);
   const autoTranslate = useStore((s) => s.autoTranslate);
   const setAutoTranslate = useStore((s) => s.setAutoTranslate);
   const clearTranslations = useStore((s) => s.clearTranslations);
@@ -81,7 +93,7 @@ export function TranslatePanel() {
           </span>
           <select
             value={ambientLang}
-            onChange={(e) => setAmbientLang(e.target.value)}
+            onChange={(e) => changeAmbientLang(e.target.value)}
             aria-label="Ambient speech language"
             className="w-full rounded-lg border border-white/10 bg-black/50 px-2 py-1.5 text-sm font-bold text-white outline-none focus:border-white/30"
           >
@@ -104,8 +116,8 @@ export function TranslatePanel() {
         />
         <Button
           variant={ambientListening ? 'danger' : 'secondary'}
-          onClick={() => (ambientListening ? stopAmbient() : startAmbient())}
-          disabled={!speechSupported}
+          onClick={toggleAmbient}
+          disabled={!speechSupported || speechMode === 'checking'}
           icon={ambientListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
           className="w-full"
         >
@@ -116,6 +128,31 @@ export function TranslatePanel() {
             : 'Translate the room live'}
         </Button>
       </div>
+
+      {askingConsent && (
+        <div className="mt-2.5 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-[0.7rem] leading-relaxed text-amber-100">
+          <p>
+            This browser recognises speech on its vendor's servers: while room translation is on, microphone audio
+            is sent over the network. Decoded WhisperWave frames are not affected and never leave the device.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setCloudConsent(true);
+                setAskingConsent(false);
+                startAmbient();
+              }}
+            >
+              Send room audio
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setAskingConsent(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Where the translation is actually happening - worth being explicit
           about in an app that otherwise touches no network at all. */}
@@ -136,10 +173,13 @@ export function TranslatePanel() {
           {downloadPct !== null && (
             <p className="num mt-1 text-white/60">Downloading language model… {downloadPct}%</p>
           )}
-          {ambientListening && (
+          {speechMode === 'local' && (
+            <p className="mt-1 text-emerald-200/80">Room speech is recognised on this device.</p>
+          )}
+          {speechMode === 'cloud' && (
             <p className="mt-1 text-amber-200/80">
-              Speech recognition is the browser's own service and may process audio in the cloud; decoded frames never
-              leave the device.
+              Room translation sends microphone audio to the browser vendor's speech service{ambientListening ? ' (active now)' : ''}.
+              Decoded frames never leave the device.
             </p>
           )}
         </div>

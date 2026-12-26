@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { engine } from '../audio/engine';
 import { deriveParams, PROFILES } from '../dsp/profiles';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store/useStore';
 import { SignalMeter } from './SignalMeter';
 import { Spectrum } from './Spectrum';
@@ -14,22 +15,23 @@ import {
 } from 'lucide-react';
 
 export function ListenPanel({ className = '' }: { className?: string } = {}) {
-  const {
-    profileId,
-    listening,
-    setListening,
-    phase,
-    snrDb,
-    level,
-    progress,
-    sampleRate,
-    messages,
-    setError,
-    setSampleRate,
-  } = useStore();
+  const { profileId, listening, setListening, phase, snrDb, level, progress, sampleRate, messages, setError } = useStore(
+    useShallow((s) => ({
+      profileId: s.profileId,
+      listening: s.listening,
+      setListening: s.setListening,
+      phase: s.phase,
+      snrDb: s.snrDb,
+      level: s.level,
+      progress: s.progress,
+      sampleRate: s.sampleRate,
+      messages: s.messages,
+      setError: s.setError,
+    })),
+  );
 
   const profile = PROFILES[profileId];
-  const params = useMemo(() => deriveParams(profile, sampleRate), [profile, sampleRate]);
+  const params = useMemo(() => deriveParams(profile), [profile]);
 
   const toggle = async () => {
     if (listening) {
@@ -40,14 +42,13 @@ export function ListenPanel({ className = '' }: { className?: string } = {}) {
     try {
       setError(null);
       await engine.startListening(profile);
-      setSampleRate(engine.sampleRate);
       setListening(true);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setError(
         /denied|NotAllowed/i.test(msg)
           ? 'Microphone access was denied. Allow it in your browser settings, then try again.'
-          : `Could not open the microphone: ${msg}`,
+          : `Could not start the receiver: ${msg}`,
       );
     }
   };
@@ -59,7 +60,7 @@ export function ListenPanel({ className = '' }: { className?: string } = {}) {
     <Panel highlight={listening} cornerMarks className={`h-full flex flex-col justify-between ${className}`}>
       <PanelTitle
         icon={<Mic className="h-4 w-4" />}
-        hint={listening ? `BAND ACTIVE · ${(sampleRate / 1000).toFixed(1)} kHz` : 'OFFLINE'}
+        hint={listening && sampleRate ? `BAND ACTIVE · ${(sampleRate / 1000).toFixed(1)} kHz` : 'OFFLINE'}
       >
         Acoustic Demodulator & Spectrum
       </PanelTitle>

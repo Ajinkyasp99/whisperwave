@@ -9,7 +9,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { PROFILES, PROFILE_ORDER, deriveParams, estimateSeconds, type ProfileId } from '../src/dsp/profiles';
+import { PROFILES, PROFILE_ORDER, deriveParams, deviceSupports, estimateSeconds, type ProfileId } from '../src/dsp/profiles';
+import { resampleBuffer } from '../src/dsp/resample';
 import { renderTransmission } from '../src/dsp/modulator';
 import { buildDemodTables } from '../src/dsp/chirp';
 import { FrameAssembler } from '../src/audio/frameAssembler';
@@ -23,7 +24,6 @@ import { detectLanguage } from '../src/i18n/detect';
 
 // The bundle runs from a temp dir, so resolve the worklet against the repo root.
 const workletSrc = readFileSync(join(process.cwd(), 'public', 'ww-demod.worklet.js'), 'utf8');
-// eslint-disable-next-line no-eval
 (0, eval)(workletSrc);
 const WWDemodCore = (globalThis as any).WWDemodCore as any;
 
@@ -105,34 +105,15 @@ interface RunResult {
   seconds: number;
 }
 
-function runLink(profileId: ProfileId, text: string, sampleRate: number, channel: Partial<ChannelOptions>): RunResult {
-  const params = deriveParams(PROFILES[profileId], sampleRate);
-  const payload = new TextEncoder().encode(text);
-  const tx = renderTransmission(payload, params, { volume: 0.9, drive: 1 });
+/** Transmitter and receiver device rates; a bare number means both. */
+type Rates = number | { tx: number; rx: number };
 
-  const rx = applyChannel(tx.samples, {
-    sampleRate,
-    snrDb: channel.snrDb ?? 0,
-    clockPpm: channel.clockPpm,
-    echoes: channel.echoes,
-    gain: channel.gain,
-    leadSeconds: channel.leadSeconds,
-    seed: channel.seed,
-  });
-
+function makeCore(params: ReturnType<typeof deriveParams>, inputRate: number, emit: (msg: any) => void) {
   const tables = buildDemodTables(params);
-  const assembler = new FrameAssembler(params);
-
-  let decoded: string | null = null;
-  let snrDb = -99;
-  let corrected = 0;
-  let erasures = 0;
-  let syncs = 0;
-  let pendingReset = false;
-
-  const core = new WWDemodCore(
+  return new WWDemodCore(
     {
-      sampleRate,
+      sampleRate: params.sampleRate,
+      inputRate,
       fc: params.fc,
       decim: params.decim,
       N: params.N,
@@ -147,26 +128,62 @@ function runLink(profileId: ProfileId, text: string, sampleRate: number, channel
       minPreamblePeaks: 3,
       maxSymbols: 700,
     },
-    (msg: any) => {
-      if (msg.type === 'sync') syncs++;
-      if (msg.type === 'frameStart') {
-        assembler.reset(msg.snrDb);
-        snrDb = Math.max(snrDb, msg.snrDb);
-      }
-      if (msg.type === 'symbol') {
-        if (decoded !== null) return;
-        const out = assembler.push(msg.index, msg.value, msg.confDb);
-        if (out.kind === 'decoded') {
-          decoded = out.message.text;
-          corrected = out.message.correctedBytes;
-          erasures = out.message.erasuresUsed;
-          pendingReset = true;
-        } else if (out.kind === 'failed') {
-          pendingReset = true;
-        }
-      }
-    },
+    emit,
   );
+}
+
+/**
+ * The whole path as it runs in the app: render at the link rate, resample to
+ * the sender's device rate, cross the air (which converts to the receiver's
+ * clock - an ideal DAC and ADC), then the receiver's worklet, which is told
+ * its own input rate and resamples back to the link rate.
+ */
+function runLink(profileId: ProfileId, text: string, rates: Rates, channel: Partial<ChannelOptions>): RunResult {
+  const { tx: txRate, rx: rxRate } = typeof rates === 'number' ? { tx: rates, rx: rates } : rates;
+  const params = deriveParams(PROFILES[profileId]);
+  const payload = new TextEncoder().encode(text);
+  const tx = renderTransmission(payload, params, { volume: 0.9, drive: 1 });
+  const played = resampleBuffer(tx.samples, params.sampleRate, txRate);
+  const heard = resampleBuffer(played, txRate, rxRate);
+
+  const rx = applyChannel(heard, {
+    sampleRate: rxRate,
+    snrDb: channel.snrDb ?? 0,
+    clockPpm: channel.clockPpm,
+    echoes: channel.echoes,
+    gain: channel.gain,
+    leadSeconds: channel.leadSeconds,
+    seed: channel.seed,
+  });
+
+  const assembler = new FrameAssembler(params);
+
+  let decoded: string | null = null;
+  let snrDb = -99;
+  let corrected = 0;
+  let erasures = 0;
+  let syncs = 0;
+  let pendingReset = false;
+
+  const core = makeCore(params, rxRate, (msg: any) => {
+    if (msg.type === 'sync') syncs++;
+    if (msg.type === 'frameStart') {
+      assembler.reset(msg.snrDb);
+      snrDb = Math.max(snrDb, msg.snrDb);
+    }
+    if (msg.type === 'symbol') {
+      if (decoded !== null) return;
+      const out = assembler.push(msg.index, msg.value, msg.confDb);
+      if (out.kind === 'decoded') {
+        decoded = out.message.text;
+        corrected = out.message.correctedBytes;
+        erasures = out.message.erasuresUsed;
+        pendingReset = true;
+      } else if (out.kind === 'failed') {
+        pendingReset = true;
+      }
+    }
+  });
 
   // Feed the stream in render quanta, mirroring how the worklet is driven, and
   // honour resets between quanta the way the main thread would.
@@ -199,7 +216,7 @@ function testProfiles() {
         gain: 0.4,
         seed: 7,
       });
-      const params = deriveParams(PROFILES[id], sampleRate);
+      const params = deriveParams(PROFILES[id]);
       check(
         `${PROFILES[id].name.padEnd(11)} ${(params.bandLow / 1000).toFixed(1)}-${(params.bandHigh / 1000).toFixed(1)} kHz`,
         r.decoded === text,
@@ -242,36 +259,17 @@ function testNoiseFloor() {
 function testFalsePositives() {
   console.log('\nFalse-positive guard (pure noise, no transmitter)');
   for (const id of PROFILE_ORDER) {
-    const params = deriveParams(PROFILES[id], 48000);
-    const tables = buildDemodTables(params);
+    const params = deriveParams(PROFILES[id]);
     const assembler = new FrameAssembler(params);
     let bogus = 0;
 
-    const core = new WWDemodCore(
-      {
-        sampleRate: 48000,
-        fc: params.fc,
-        decim: params.decim,
-        N: params.N,
-        sf: params.sf,
-        preamble: params.preamble,
-        fir: tables.fir,
-        upRe: tables.upRe,
-        upIm: tables.upIm,
-        downRe: tables.downRe,
-        downIm: tables.downIm,
-        thresholdDb: 11,
-        minPreamblePeaks: 3,
-        maxSymbols: 700,
-      },
-      (msg: any) => {
-        if (msg.type === 'frameStart') assembler.reset(msg.snrDb);
-        if (msg.type === 'symbol') {
-          const out = assembler.push(msg.index, msg.value, msg.confDb);
-          if (out.kind === 'decoded') bogus++;
-        }
-      },
-    );
+    const core = makeCore(params, 48000, (msg: any) => {
+      if (msg.type === 'frameStart') assembler.reset(msg.snrDb);
+      if (msg.type === 'symbol') {
+        const out = assembler.push(msg.index, msg.value, msg.confDb);
+        if (out.kind === 'decoded') bogus++;
+      }
+    });
 
     // 30 seconds of white noise plus a pink-ish rumble, per profile.
     const n = 48000 * 30;
@@ -297,7 +295,7 @@ function testFalsePositives() {
 function testAirtime() {
   console.log('\nAirtime estimator agrees with rendered length (within 12%)');
   for (const id of PROFILE_ORDER) {
-    const params = deriveParams(PROFILES[id], 48000);
+    const params = deriveParams(PROFILES[id]);
     const payload = new TextEncoder().encode('x'.repeat(48));
     const tx = renderTransmission(payload, params, { volume: 1, drive: 1 });
     const est = estimateSeconds(params, payload.length);
@@ -308,10 +306,94 @@ function testAirtime() {
 
 function testLongMessage() {
   console.log('\nLongest supported payload');
-  const params = deriveParams(PROFILES.stealth, 48000);
+  const params = deriveParams(PROFILES.stealth);
   const text = 'A'.repeat(params.maxPayloadBytes);
   const r = runLink('stealth', text, 48000, { snrDb: 10, clockPpm: 0, gain: 0.5, seed: 3 });
   check(`${params.maxPayloadBytes}-byte payload survives`, r.decoded === text, `air=${r.seconds.toFixed(1)}s`);
+}
+
+function testResampler() {
+  console.log('\nSample-rate conversion (device edge)');
+  const tone = (f: number, rate: number, n: number, phase = 0) =>
+    Float32Array.from({ length: n }, (_, i) => Math.sin((2 * Math.PI * f * i) / rate + phase));
+  const errorDb = (got: Float32Array, want: Float32Array, skip: number) => {
+    let e = 0;
+    let p = 0;
+    for (let i = skip; i < Math.min(got.length, want.length) - skip; i++) {
+      e += (got[i] - want[i]) ** 2;
+      p += want[i] ** 2;
+    }
+    return 10 * Math.log10(e / p);
+  };
+
+  for (const [from, to] of [
+    [48000, 44100],
+    [44100, 48000],
+    [96000, 48000],
+  ]) {
+    for (const f of [2000, 19800]) {
+      const out = resampleBuffer(tone(f, from, from), from, to);
+      const err = errorDb(out, tone(f, to, out.length), 200);
+      check(`Offline ${from}->${to} keeps a ${f} Hz tone`, err < -45, `err=${err.toFixed(1)} dB`);
+    }
+  }
+
+  // The worklet's streaming converter must agree with the offline one, fed in
+  // render quanta of 128 exactly as the audio thread feeds it.
+  const WWResampler = (globalThis as any).WWResampler;
+  for (const [from, to] of [
+    [44100, 48000],
+    [96000, 48000],
+  ]) {
+    const input = tone(19000, from, from);
+    const rs = new WWResampler(from, to);
+    const chunks: number[] = [];
+    for (let i = 0; i < input.length; i += 128) {
+      const n = rs.process(input.subarray(i, i + 128));
+      for (let k = 0; k < n; k++) chunks.push(rs.out[k]);
+    }
+    const streamed = Float32Array.from(chunks);
+    const err = errorDb(streamed, tone(19000, to, streamed.length), 200);
+    check(`Streaming ${from}->${to} matches the ideal 19 kHz tone`, err < -45, `err=${err.toFixed(1)} dB n=${streamed.length}`);
+  }
+}
+
+function testCrossRate() {
+  console.log('\nCross-rate interoperability (different device sample rates)');
+  const text = 'A 44.1 kHz laptop talking to a 48 kHz phone.';
+  const pairs: Array<[number, number]> = [
+    [44100, 48000],
+    [48000, 44100],
+    [44100, 44100],
+    [96000, 44100],
+    [48000, 96000],
+  ];
+  for (const id of PROFILE_ORDER) {
+    let ok = 0;
+    const misses: string[] = [];
+    for (const [tx, rx] of pairs) {
+      const r = runLink(id, text, { tx, rx }, {
+        snrDb: 6,
+        clockPpm: 40,
+        echoes: [
+          [11, 0.45],
+          [27, 0.25],
+        ],
+        gain: 0.4,
+        seed: 11,
+      });
+      if (r.decoded === text) ok++;
+      else misses.push(`${tx / 1000}->${rx / 1000}k`);
+    }
+    check(
+      `${PROFILES[id].name.padEnd(11)} ${ok}/${pairs.length} rate pairs`,
+      ok === pairs.length,
+      misses.length ? `missed ${misses.join(' ')}` : '',
+    );
+  }
+
+  const ghost = deriveParams(PROFILES.ghost);
+  check('A 16 kHz device is refused for ultrasonic profiles', !deviceSupports(ghost, 16000) && deviceSupports(ghost, 44100));
 }
 
 function testRobustness() {
@@ -652,6 +734,8 @@ testProfiles();
 testSpectrumScan();
 testEmitters();
 testLanguageDetection();
+testResampler();
+testCrossRate();
 testRobustness();
 testNoiseFloor();
 testFalsePositives();

@@ -1,9 +1,17 @@
 import { PROFILES, PROFILE_ORDER, deriveParams, type ProfileId } from '../dsp/profiles';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store/useStore';
 import { VolumeX, ShieldCheck, Sliders, Radio } from 'lucide-react';
 
 export function ProfilePicker() {
-  const { profileId, setProfile, sampleRate, listening, transmitting } = useStore();
+  const { profileId, setProfile, listening, transmitting } = useStore(
+    useShallow((s) => ({
+      profileId: s.profileId,
+      setProfile: s.setProfile,
+      listening: s.listening,
+      transmitting: s.transmitting,
+    })),
+  );
 
   const getProfileIcon = (id: ProfileId) => {
     switch (id) {
@@ -49,10 +57,20 @@ export function ProfilePicker() {
         role="radiogroup"
         aria-label="Transmission profile"
         className="grid grid-cols-2 gap-2.5 lg:grid-cols-4"
+        onKeyDown={(e) => {
+          // A radio group is one tab stop; arrows move the selection.
+          const delta = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+          if (!delta || transmitting) return;
+          e.preventDefault();
+          const i = PROFILE_ORDER.indexOf(profileId);
+          const next = PROFILE_ORDER[(i + delta + PROFILE_ORDER.length) % PROFILE_ORDER.length];
+          setProfile(next);
+          e.currentTarget.querySelector<HTMLElement>(`[data-profile="${next}"]`)?.focus();
+        }}
       >
         {PROFILE_ORDER.map((id) => {
           const p = PROFILES[id];
-          const params = deriveParams(p, sampleRate);
+          const params = deriveParams(p);
           const active = id === profileId;
           const badge = getProfileBadge(id as ProfileId);
 
@@ -62,6 +80,8 @@ export function ProfilePicker() {
               type="button"
               role="radio"
               aria-checked={active}
+              tabIndex={active ? 0 : -1}
+              data-profile={id}
               data-accent={p.accent}
               disabled={transmitting}
               onClick={() => setProfile(id as ProfileId)}

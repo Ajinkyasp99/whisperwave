@@ -23,8 +23,11 @@ export function BandScope({
   onPickChannel?: (index: number) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // The draw loop reads the latest bands without restarting on every change.
   const bandsRef = useRef(bands);
-  bandsRef.current = bands;
+  useEffect(() => {
+    bandsRef.current = bands;
+  }, [bands]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

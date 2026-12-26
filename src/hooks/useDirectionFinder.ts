@@ -1,26 +1,29 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store/useStore';
 import { spatialAnalyzer, type DirectionOfArrivalResult } from '../audio/directionFinder';
 
 export function useDirectionFinder() {
-  const {
-    listening,
-    soundBearing,
-    soundConfidence,
-    compassHeading,
-    setSoundDirection,
-    setCompassHeading,
-  } = useStore();
+  const { listening, soundBearing, soundConfidence, doaAvailable, compassHeading, setSoundDirection, setCompassHeading } =
+    useStore(
+      useShallow((s) => ({
+        listening: s.listening,
+        soundBearing: s.soundBearing,
+        soundConfidence: s.soundConfidence,
+        doaAvailable: s.doaAvailable,
+        compassHeading: s.compassHeading,
+        setSoundDirection: s.setSoundDirection,
+        setCompassHeading: s.setCompassHeading,
+      })),
+    );
 
-  const [compassSupported, setCompassSupported] = useState(false);
+  const compassSupported = typeof window !== 'undefined' && 'DeviceOrientationEvent' in window;
   const [compassActive, setCompassActive] = useState(false);
-  const [isStereo, setIsStereo] = useState(false);
 
-  // Subscribe to Spatial Audio Direction of Arrival updates
+  // Subscribe to direction updates (a few per second, and only with a stereo track).
   useEffect(() => {
     const unsub = spatialAnalyzer.onDirection((res: DirectionOfArrivalResult) => {
-      setSoundDirection(res.bearing, res.confidence);
-      setIsStereo(res.isStereo);
+      setSoundDirection(res.bearing, res.confidence, res.available);
     });
     return unsub;
   }, [setSoundDirection]);
@@ -30,7 +33,6 @@ export function useDirectionFinder() {
     if (typeof window === 'undefined') return;
 
     const hasOrientation = 'DeviceOrientationEvent' in window;
-    setCompassSupported(hasOrientation);
 
     const handleOrientation = (e: DeviceOrientationEvent) => {
       // iOS WebKit compass heading (0 = North, 90 = East, 180 = South, 270 = West)
@@ -86,7 +88,7 @@ export function useDirectionFinder() {
     compassHeading,
     compassSupported,
     compassActive,
-    isStereo,
+    available: doaAvailable,
     listening,
     requestCompassPermission,
   };

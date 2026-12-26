@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store/useStore';
 import {
   Waves,
@@ -10,14 +11,16 @@ import {
 } from 'lucide-react';
 
 export function Header() {
-  const {
-    listening,
-    sampleRate,
-    soundAlerts,
-    setSoundAlerts,
-    setActiveModal,
-    level,
-  } = useStore();
+  const { listening, sampleRate, soundAlerts, setSoundAlerts, setActiveModal, level } = useStore(
+    useShallow((s) => ({
+      listening: s.listening,
+      sampleRate: s.sampleRate,
+      soundAlerts: s.soundAlerts,
+      setSoundAlerts: s.setSoundAlerts,
+      setActiveModal: s.setActiveModal,
+      level: s.level,
+    })),
+  );
 
   const micDb = listening ? 20 * Math.log10(Math.max(level, 1e-6)) : -99;
   const vuPct = listening ? Math.min(100, Math.max(0, (micDb + 60) * 1.66)) : 0;
@@ -95,7 +98,7 @@ export function Header() {
             className="flex items-center gap-1 rounded-xl border border-white/12 bg-white/[0.04] px-2 sm:px-2.5 py-1 text-[0.65rem] sm:text-[0.68rem] font-extrabold text-cyan-300 hover:bg-white/[0.09] hover:border-cyan-400/40 transition-all active:scale-95"
           >
             <Cpu className="h-3 w-3 sm:h-3.5 sm:w-3.5 accent-text shrink-0" />
-            <span className="num">{(sampleRate / 1000).toFixed(0)}k</span>
+            <span className="num">{sampleRate ? `${(sampleRate / 1000).toFixed(sampleRate % 1000 ? 1 : 0)}k` : '—'}</span>
           </button>
 
           {/* Sound Alert Toggle */}

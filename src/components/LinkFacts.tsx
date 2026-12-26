@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { PROFILES, deriveParams } from '../dsp/profiles';
 import { PILOT_PERIOD } from '../dsp/pilots';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store/useStore';
 import { Panel, PanelTitle, Stat } from './ui';
 import {
@@ -18,9 +19,13 @@ import {
 
 /** What the link is actually doing right now, for anyone who wants the numbers. */
 export function LinkFacts() {
-  const { profileId, sampleRate } = useStore();
+  const { profileId } = useStore(
+    useShallow((s) => ({
+      profileId: s.profileId,
+    })),
+  );
   const [expanded, setExpanded] = useState(false);
-  const params = useMemo(() => deriveParams(PROFILES[profileId], sampleRate), [profileId, sampleRate]);
+  const params = useMemo(() => deriveParams(PROFILES[profileId]), [profileId]);
   const processingGainDb = 10 * Math.log10(params.N);
 
   return (

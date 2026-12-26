@@ -9,8 +9,10 @@ The other two trade stealth for distance, reaching across a large room or hallwa
 ```
 pnpm install
 pnpm dev            # http://localhost:5173
-pnpm test           # 31 DSP tests, headless
+pnpm test           # DSP, link-layer, scanner and cross-rate tests, headless
 pnpm test:browser   # end-to-end in real Chrome with a synthetic microphone
+pnpm lint           # ESLint (TypeScript + React hooks rules)
+pnpm typecheck
 ```
 
 To try it phone-to-phone, run `pnpm dev:https` and open the LAN address on both
@@ -26,8 +28,14 @@ is the only plaintext exception.
 | **Balanced** | 8–14 kHz | a soft airy hiss | 4–10 m | 328 b/s |
 | **Long Range** | 2–6 kHz | clearly audible chirps | 8–20 m+ | 125 b/s |
 
-Bands snap to the device sample rate, so the exact figures shift slightly between
-44.1 and 48 kHz. Both ends derive them identically and never negotiate.
+Every profile is defined at one fixed **48 kHz link rate**, whatever the hardware runs
+at. The transmitter renders at the link rate and resamples to the device rate before
+playback; the worklet resamples the microphone back to the link rate before
+demodulating. So a 44.1 kHz laptop and a 48 kHz phone agree on the chip rate exactly
+and never negotiate. (Deriving the chip rate from each device's own rate, as earlier
+versions did, put the two up to 4.8% apart - far beyond what timing recovery can
+track - and cross-rate links never decoded.) A device whose rate cannot carry a band
+at all, such as a 16 kHz Bluetooth headset, is refused with an explanation.
 
 ## How the distance is won
 
@@ -134,6 +142,10 @@ arrival phase — through the real modulator and the real AudioWorklet DSP:
   reaches **−18 dB**
 - 30/30 conditions per profile across ±60 ppm clock offset, both common sample rates,
   and arrival phases spread across the chip
+- every profile decodes across mismatched device rates: 44.1↔48 kHz, 96→44.1 and
+  48→96 kHz
+- the sample-rate converter keeps a 19.8 kHz tone within -60 dB of ideal, offline and
+  streaming
 - 30 s of room noise per profile decodes nothing
 - Reed–Solomon repairs its full error budget and refuses beyond it
 - the scanner's floor estimator survives a 50 dB carrier and a 30 dB tilt, plants no
@@ -158,6 +170,7 @@ src/dsp/
   frame.ts                   header/payload framing, RS + CRC
   reedSolomon.ts, gf256.ts   errors-and-erasures codec over GF(256)
   bits.ts, crc.ts            Gray-coded symbol packing, checksums
+  resample.ts                link-rate <-> device-rate conversion (Kaiser sinc)
   spectrumScan.ts            noise floor, peak detection, carrier decision
   emitters.ts                emitter tracking and classification
 src/audio/
@@ -188,3 +201,16 @@ demodulator head-less.
 - Screen wake lock is held during transfers, since a sleeping phone suspends its
   audio graph mid-frame.
 - Longest message is 237 bytes — one Reed–Solomon codeword.
+- A device that is listening while it transmits hears itself; decodes of its own
+  payload within a few seconds of sending are dropped rather than logged as received.
+- On iOS, playback moves to the quiet earpiece while the microphone is open. The app
+  says so; stop listening on that device before transmitting.
+- The app is an installable PWA and works offline once loaded: a service worker
+  precaches the shell, including the worklet. The message log and settings persist
+  across reloads in local storage.
+- Room speech translation uses the browser's speech recogniser. Where Chrome can run
+  it on-device it does; otherwise audio goes to the browser vendor's service, and the
+  app asks before starting. Decoded frames never leave the device.
+- Direction finding needs a stereo microphone track and is experimental (left/right
+  only). On a mono microphone - almost every phone and laptop - it is shown as
+  unavailable.

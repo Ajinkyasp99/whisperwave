@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
 
 export function Panel({
@@ -240,14 +240,54 @@ export function Modal({
   children: ReactNode;
   icon?: ReactNode;
 }) {
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Callers pass inline closures; reading through a ref keeps the effect below
+  // from re-running (and re-focusing) on every parent render.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  // Focus moves into the dialog on open, stays inside it while open, and goes
+  // back to whatever opened it on close - otherwise a keyboard or screen
+  // reader user is left tabbing through the page underneath.
   useEffect(() => {
     if (!isOpen) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const dialog = dialogRef.current;
+    const focusables = () =>
+      Array.from(
+        dialog?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      );
+    (focusables()[0] ?? dialog)?.focus();
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      opener?.focus?.();
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -258,11 +298,20 @@ export function Modal({
         onClick={onClose}
         aria-hidden="true"
       />
-      <div className="panel relative z-10 max-h-[88vh] w-full max-w-2xl overflow-y-auto border border-white/20 bg-[#070d1a]/95 p-4 sm:p-6 shadow-2xl neon-glow">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="panel relative z-10 max-h-[88vh] w-full max-w-2xl overflow-y-auto border border-white/20 bg-[#070d1a]/95 p-4 sm:p-6 shadow-2xl neon-glow outline-none"
+      >
         <div className="mb-3.5 sm:mb-4 flex items-center justify-between border-b border-white/10 pb-3">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             {icon && <span className="accent-text flex items-center shrink-0">{icon}</span>}
-            <h3 className="text-sm sm:text-lg font-bold tracking-tight text-white truncate">{title}</h3>
+            <h3 id={titleId} className="text-sm sm:text-lg font-bold tracking-tight text-white truncate">
+              {title}
+            </h3>
           </div>
           <button
             type="button"

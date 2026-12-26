@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { engine } from '../audio/engine';
 import { driveGainDb } from '../dsp/modulator';
 import { estimateSeconds, deriveParams, PROFILES } from '../dsp/profiles';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store/useStore';
 import { Badge, Button, Panel, PanelTitle, Slider, Stat } from './ui';
 import {
@@ -32,24 +33,25 @@ const PRESETS = [
 ];
 
 export function SendPanel({ className = '' }: { className?: string } = {}) {
-  const {
-    profileId,
-    draft,
-    setDraft,
-    volume,
-    setVolume,
-    drive,
-    setDrive,
-    transmitting,
-    txProgress,
-    txLabel,
-    setTransmitting,
-    sampleRate,
-    setError,
-  } = useStore();
+  const { profileId, draft, setDraft, volume, setVolume, drive, setDrive, transmitting, txProgress, txLabel, setTransmitting, setError } = useStore(
+    useShallow((s) => ({
+      profileId: s.profileId,
+      draft: s.draft,
+      setDraft: s.setDraft,
+      volume: s.volume,
+      setVolume: s.setVolume,
+      drive: s.drive,
+      setDrive: s.setDrive,
+      transmitting: s.transmitting,
+      txProgress: s.txProgress,
+      txLabel: s.txLabel,
+      setTransmitting: s.setTransmitting,
+      setError: s.setError,
+    })),
+  );
 
   const profile = PROFILES[profileId];
-  const params = useMemo(() => deriveParams(profile, sampleRate), [profile, sampleRate]);
+  const params = useMemo(() => deriveParams(profile), [profile]);
 
   const bytes = useMemo(() => new TextEncoder().encode(draft), [draft]);
   const overBudget = bytes.length > params.maxPayloadBytes;

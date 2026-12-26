@@ -1,6 +1,8 @@
 import { PROFILES } from './dsp/profiles';
 import { useEngineBridge } from './hooks/useEngineBridge';
 import { useWakeLock } from './hooks/useWakeLock';
+import { DESKTOP_QUERY, useMediaQuery } from './hooks/useMediaQuery';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore, type Tab } from './store/useStore';
 import { Header } from './components/Header';
 import { GuideModal } from './components/GuideModal';
@@ -70,23 +72,26 @@ function Banner({
 export default function App() {
   useEngineBridge();
 
-  const {
-    profileId,
-    tab,
-    setTab,
-    listening,
-    transmitting,
-    error,
-    notice,
-    setError,
-    setNotice,
-    messages,
-    activeModal,
-    setActiveModal,
-    scanning,
-  } = useStore();
+  const { profileId, tab, setTab, listening, transmitting, error, notice, setError, setNotice, messages, activeModal, setActiveModal, scanning } = useStore(
+    useShallow((s) => ({
+      profileId: s.profileId,
+      tab: s.tab,
+      setTab: s.setTab,
+      listening: s.listening,
+      transmitting: s.transmitting,
+      error: s.error,
+      notice: s.notice,
+      setError: s.setError,
+      setNotice: s.setNotice,
+      messages: s.messages,
+      activeModal: s.activeModal,
+      setActiveModal: s.setActiveModal,
+      scanning: s.scanning,
+    })),
+  );
 
   useWakeLock(listening || transmitting || scanning);
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
 
   const accent = PROFILES[profileId].accent;
 
@@ -103,30 +108,37 @@ export default function App() {
             <ProfilePicker />
           </div>
 
-          {/* Desktop Dual-Column Instrumentation Grid (Equal Height Panels) */}
-          <div className="no-print hidden lg:grid lg:grid-cols-2 gap-5 items-stretch">
-            <SendPanel />
-            <ListenPanel />
-          </div>
-
-          {/* Desktop Full-Width Verified Message Stream (Directly Below) */}
-          <div className="no-print hidden lg:block">
-            <MessageLog />
-          </div>
-
-          {/* Mobile Tabbed Views */}
-          <div className="no-print space-y-4 sm:space-y-5 lg:hidden">
-            {tab === 'transceiver' && (
-              <>
+          {/*
+            One layout or the other is mounted, never both: a CSS-hidden copy
+            would still run its spectrum loop and store subscriptions.
+          */}
+          {isDesktop ? (
+            <>
+              {/* Desktop Dual-Column Instrumentation Grid (Equal Height Panels) */}
+              <div className="no-print grid grid-cols-2 gap-5 items-stretch">
                 <SendPanel />
                 <ListenPanel />
+              </div>
+
+              {/* Desktop Full-Width Verified Message Stream (Directly Below) */}
+              <div className="no-print">
                 <MessageLog />
-              </>
-            )}
-            {tab === 'send' && <SendPanel />}
-            {tab === 'listen' && <ListenPanel />}
-            {tab === 'log' && <MessageLog />}
-          </div>
+              </div>
+            </>
+          ) : (
+            <div className="no-print space-y-4 sm:space-y-5">
+              {tab === 'transceiver' && (
+                <>
+                  <SendPanel />
+                  <ListenPanel />
+                  <MessageLog />
+                </>
+              )}
+              {tab === 'send' && <SendPanel />}
+              {tab === 'listen' && <ListenPanel />}
+              {tab === 'log' && <MessageLog />}
+            </div>
+          )}
 
           {/*
             The scanner is mounted once and revealed by CSS: on desktop it sits

@@ -8,7 +8,8 @@
 
 import { buildDemodTables } from '../dsp/chirp';
 import { renderRangePing, renderTransmission, type ModulationOptions } from '../dsp/modulator';
-import { deriveParams, type Profile, type RadioParams } from '../dsp/profiles';
+import { deriveParams, deviceSupports, type Profile, type RadioParams } from '../dsp/profiles';
+import { resampleBuffer } from '../dsp/resample';
 import type { ProfileBand } from '../dsp/emitters';
 import { FrameAssembler, type DecodedMessage, type ReceiverPhase } from './frameAssembler';
 import { MIC_CONSTRAINTS, describeTrack, type MicReport } from './hardwareConfig';
@@ -38,6 +39,33 @@ export interface EngineCallbacks {
   onMessage?: (m: DecodedMessage) => void;
   onNotice?: (text: string) => void;
   onTransmitProgress?: (fraction: number) => void;
+  /** The device rate, once an AudioContext exists to report it. */
+  onSampleRate?: (rate: number) => void;
+}
+
+/**
+ * How long after a transmission ends a decode of the same bytes is still
+ * taken to be this device hearing itself. Covers the worklet's decode latency
+ * and a room's reverb tail.
+ */
+const OWN_ECHO_GRACE_MS = 3000;
+
+/**
+ * iOS routes playback to the quiet earpiece receiver while the microphone is
+ * open, which silently costs most of the transmit level.
+ */
+function isIOS(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 export class AcousticEngine {
@@ -53,6 +81,9 @@ export class AcousticEngine {
   private params: RadioParams | null = null;
   private playing: AudioBufferSourceNode | null = null;
   private txTimer: number | null = null;
+  /** The last payload this device sent, and until when hearing it back is an echo. */
+  private ownTx: { bytes: Uint8Array; until: number } | null = null;
+  private warnedEarpiece = false;
 
   listening = false;
   scanning = false;
@@ -78,6 +109,7 @@ export class AcousticEngine {
     if (!this.ctx) {
       const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new Ctor({ latencyHint: 'interactive' });
+      this.cb.onSampleRate?.(this.ctx.sampleRate);
     }
     if (this.ctx.state === 'suspended') await this.ctx.resume();
     return this.ctx;
@@ -87,21 +119,48 @@ export class AcousticEngine {
 
   async transmit(payload: Uint8Array, profile: Profile, opts: ModulationOptions): Promise<number> {
     const ctx = await this.ensureContext();
-    const params = deriveParams(profile, ctx.sampleRate);
+    const params = this.paramsFor(profile, ctx);
     const tx = renderTransmission(payload, params, opts);
-    return this.play(tx.samples, ctx);
+    const duration = this.play(tx.samples, params, ctx);
+    this.ownTx = { bytes: payload.slice(), until: Date.now() + duration * 1000 + OWN_ECHO_GRACE_MS };
+    return duration;
   }
 
   async rangePing(profile: Profile, opts: ModulationOptions, seconds: number): Promise<number> {
     const ctx = await this.ensureContext();
-    const params = deriveParams(profile, ctx.sampleRate);
-    return this.play(renderRangePing(params, opts, seconds), ctx);
+    const params = this.paramsFor(profile, ctx);
+    return this.play(renderRangePing(params, opts, seconds), params, ctx);
   }
 
-  private play(samples: Float32Array, ctx: AudioContext): number {
+  /**
+   * Radio parameters are fixed at the link rate on every device; the device
+   * rate only decides whether the band fits under its Nyquist at all.
+   */
+  private paramsFor(profile: Profile, ctx: AudioContext): RadioParams {
+    const params = deriveParams(profile);
+    if (!deviceSupports(params, ctx.sampleRate)) {
+      throw new Error(
+        `This device's audio runs at ${(ctx.sampleRate / 1000).toFixed(1)} kHz, which cannot carry the ` +
+          `${profile.name} band (up to ${(params.bandHigh / 1000).toFixed(1)} kHz). Pick a lower profile.`,
+      );
+    }
+    return params;
+  }
+
+  private play(samples: Float32Array, params: RadioParams, ctx: AudioContext): number {
     this.stopTransmit();
-    const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
-    buffer.getChannelData(0).set(samples);
+    if (this.stream && isIOS() && !this.warnedEarpiece) {
+      this.warnedEarpiece = true;
+      this.cb.onNotice?.(
+        'iOS plays sound through the quiet earpiece while the microphone is open. Stop listening on this ' +
+          'device before transmitting for full speaker volume.',
+      );
+    }
+    // Rendered at the link rate; converted here so a 44.1 kHz device plays
+    // exactly the chirps a 48 kHz one would.
+    const out = resampleBuffer(samples, params.sampleRate, ctx.sampleRate);
+    const buffer = ctx.createBuffer(1, out.length, ctx.sampleRate);
+    buffer.getChannelData(0).set(out);
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(ctx.destination);
@@ -165,6 +224,7 @@ export class AcousticEngine {
         }
       }
       this.source = ctx.createMediaStreamSource(this.stream);
+      spatialAnalyzer.setTrack(track ?? null);
       this.analyser = ctx.createAnalyser();
       this.analyser.fftSize = 4096;
       this.analyser.smoothingTimeConstant = 0.55;
@@ -193,10 +253,27 @@ export class AcousticEngine {
       this.moduleLoaded = true;
     }
 
+    const params = this.paramsFor(profile, ctx);
     const source = await this.ensureMic(ctx, 'decode');
+    this.warnIfMicTooSlow(params);
     this.attachWorklet(profile, ctx);
     spatialAnalyzer.attach(ctx, source);
     this.listening = true;
+  }
+
+  /**
+   * The context may run at 48 kHz while the microphone behind it - a Bluetooth
+   * headset, typically - captures at 16. The browser upsamples silently and
+   * the band simply is not there.
+   */
+  private warnIfMicTooSlow(params: RadioParams) {
+    const micRate = this.micReport?.sampleRate;
+    if (micRate && !deviceSupports(params, micRate)) {
+      this.cb.onNotice?.(
+        `The microphone captures at ${(micRate / 1000).toFixed(0)} kHz, too low for the ${params.profile.name} ` +
+          'band. Use the built-in microphone or a lower profile.',
+      );
+    }
   }
 
   /** Wideband ambient scan. Independent of decoding - either can run alone. */
@@ -217,6 +294,10 @@ export class AcousticEngine {
   /** Rebuild the demodulator for a new profile without dropping the mic. */
   retune(profile: Profile) {
     if (!this.listening || !this.ctx) return;
+    // Starting the receiver already built this demodulator.
+    if (this.worklet && this.params?.profile.id === profile.id) return;
+    const params = this.paramsFor(profile, this.ctx);
+    this.warnIfMicTooSlow(params);
     this.attachWorklet(profile, this.ctx);
     if (this.source) {
       spatialAnalyzer.attach(this.ctx, this.source);
@@ -226,7 +307,7 @@ export class AcousticEngine {
   private attachWorklet(profile: Profile, ctx: AudioContext) {
     this.detachWorklet();
 
-    const params = deriveParams(profile, ctx.sampleRate);
+    const params = deriveParams(profile);
     this.params = params;
     this.assembler = new FrameAssembler(params);
     const tables = buildDemodTables(params);
@@ -236,7 +317,9 @@ export class AcousticEngine {
       numberOfOutputs: 1,
       outputChannelCount: [1],
       processorOptions: {
-        sampleRate: ctx.sampleRate,
+        // The link rate. The worklet reads the device rate from its own
+        // global scope and resamples the microphone onto this.
+        sampleRate: params.sampleRate,
         fc: params.fc,
         decim: params.decim,
         N: params.N,
@@ -306,13 +389,24 @@ export class AcousticEngine {
           break;
         }
         // Either way the frame is finished with; rearm for the next repeat.
-        if (out.kind === 'decoded') this.cb.onMessage?.(out.message);
+        if (out.kind === 'decoded' && !this.isOwnEcho(out.message.bytes)) this.cb.onMessage?.(out.message);
         this.cb.onProgress?.(null);
         node.port.postMessage({ type: 'reset' });
         this.assembler.reset();
         break;
       }
     }
+  }
+
+  /** A device listening while it transmits hears itself; that is not a message. */
+  private isOwnEcho(bytes: Uint8Array): boolean {
+    const own = this.ownTx;
+    if (!own) return false;
+    if (Date.now() > own.until) {
+      this.ownTx = null;
+      return false;
+    }
+    return sameBytes(own.bytes, bytes);
   }
 
   stopListening() {

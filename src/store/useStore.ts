@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import type { DecodedMessage, ReceiverPhase } from '../audio/frameAssembler';
 import type { FrameProgress } from '../audio/engine';
 import { PROFILES, type ProfileId } from '../dsp/profiles';
@@ -50,12 +51,15 @@ interface State {
 
   soundBearing: number;
   soundConfidence: number;
+  /** Direction finding needs a stereo track; most microphones are mono. */
+  doaAvailable: boolean;
   compassHeading: number | null;
 
   messages: Received[];
   notice: string | null;
   error: string | null;
-  sampleRate: number;
+  /** The device's audio rate; null until an AudioContext exists to report it. */
+  sampleRate: number | null;
 
   soundAlerts: boolean;
   activeModal: ModalType;
@@ -84,13 +88,13 @@ interface State {
   setListening: (on: boolean) => void;
   setMetrics: (m: { phase: ReceiverPhase; snrDb: number; noiseDb: number; level: number }) => void;
   setProgress: (p: FrameProgress | null) => void;
-  setSoundDirection: (bearing: number, confidence: number) => void;
+  setSoundDirection: (bearing: number, confidence: number, available: boolean) => void;
   setCompassHeading: (heading: number | null) => void;
   addMessage: (m: DecodedMessage) => void;
   clearMessages: () => void;
   setNotice: (t: string | null) => void;
   setError: (t: string | null) => void;
-  setSampleRate: (r: number) => void;
+  setSampleRate: (r: number | null) => void;
   setSoundAlerts: (on: boolean) => void;
   setActiveModal: (m: ModalType) => void;
   setSearchQuery: (q: string) => void;
@@ -110,100 +114,182 @@ interface State {
   clearTranslations: () => void;
 }
 
-export const useStore = create<State>((set) => ({
-  profileId: 'stealth',
-  volume: 0.9,
-  drive: 2.2,
-  draft: '',
-  tab: 'transceiver',
+/**
+ * Browser storage can be missing or throw (private windows, blocked site data,
+ * a full quota). Persistence is a convenience, so every failure is swallowed
+ * rather than allowed to break a state update.
+ */
+const safeStorage: StateStorage = {
+  getItem: (name) => {
+    try {
+      return localStorage.getItem(name);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (name, value) => {
+    try {
+      localStorage.setItem(name, value);
+    } catch {
+      /* not persisted this time */
+    }
+  },
+  removeItem: (name) => {
+    try {
+      localStorage.removeItem(name);
+    } catch {
+      /* nothing to remove */
+    }
+  },
+};
 
-  transmitting: false,
-  txProgress: 0,
-  txLabel: '',
+type StoredMessage = Omit<Received, 'bytes'>;
 
-  listening: false,
-  phase: 'searching',
-  snrDb: -99,
-  noiseDb: -99,
-  level: 0,
-  progress: null,
+/** What survives a reload: the message log and the user's settings. */
+type Persisted = Pick<
+  State,
+  | 'profileId'
+  | 'volume'
+  | 'drive'
+  | 'soundAlerts'
+  | 'squelchDb'
+  | 'autoLock'
+  | 'scanMode'
+  | 'autoTranslate'
+  | 'targetLang'
+  | 'ambientLang'
+> & { messages: StoredMessage[] };
 
-  soundBearing: 45,
-  soundConfidence: 0,
-  compassHeading: null,
+export const useStore = create<State>()(
+  persist(
+    (set) => ({
+      profileId: 'stealth',
+      volume: 0.9,
+      drive: 2.2,
+      draft: '',
+      tab: 'transceiver',
 
-  messages: [],
-  notice: null,
-  error: null,
-  sampleRate: 48000,
+      transmitting: false,
+      txProgress: 0,
+      txLabel: '',
 
-  soundAlerts: true,
-  activeModal: null,
-  searchQuery: '',
+      listening: false,
+      phase: 'searching',
+      snrDb: -99,
+      noiseDb: -99,
+      level: 0,
+      progress: null,
 
-  scanning: false,
-  scanMode: 'wide',
-  squelchDb: 9,
-  autoLock: true,
-  lockedBy: null,
+      soundBearing: 0,
+      soundConfidence: 0,
+      doaAvailable: false,
+      compassHeading: null,
 
-  autoTranslate: true,
-  targetLang: 'en',
-  ambientLang: defaultAmbientLang(),
-  ambientListening: false,
-  translations: [],
+      messages: [],
+      notice: null,
+      error: null,
+      sampleRate: null,
 
-  setProfile: (profileId) => set({ profileId }),
-  setVolume: (volume) => set({ volume }),
-  setDrive: (drive) => set({ drive }),
-  setDraft: (draft) => set({ draft }),
-  setTab: (tab) => set({ tab }),
-  setTransmitting: (transmitting, txLabel = '') => set({ transmitting, txLabel, txProgress: 0 }),
-  setTxProgress: (txProgress) => set({ txProgress }),
-  setListening: (listening) =>
-    set(listening ? { listening } : { listening, phase: 'searching', progress: null, snrDb: -99, soundConfidence: 0 }),
-  setMetrics: ({ phase, snrDb, noiseDb, level }) => set({ phase, snrDb, noiseDb, level }),
-  setProgress: (progress) => set({ progress }),
-  setSoundDirection: (soundBearing, soundConfidence) => set({ soundBearing, soundConfidence }),
-  setCompassHeading: (compassHeading) => set({ compassHeading }),
-  addMessage: (m) =>
-    set((s) => {
-      // The same frame is sent several times; suppress an identical repeat that
-      // lands within a few seconds of the one we already showed.
-      const now = Date.now();
-      const dupe = s.messages.find((p) => p.text === m.text && now - p.at < 15000);
-      if (dupe) return s;
-      const entry: Received = {
-        ...m,
-        id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
-        at: now,
-        profileId: s.profileId,
-      };
-      return { messages: [entry, ...s.messages].slice(0, 200) };
+      soundAlerts: true,
+      activeModal: null,
+      searchQuery: '',
+
+      scanning: false,
+      scanMode: 'wide',
+      squelchDb: 9,
+      autoLock: true,
+      lockedBy: null,
+
+      autoTranslate: true,
+      targetLang: 'en',
+      ambientLang: defaultAmbientLang(),
+      ambientListening: false,
+      translations: [],
+
+      setProfile: (profileId) => set({ profileId }),
+      setVolume: (volume) => set({ volume }),
+      setDrive: (drive) => set({ drive }),
+      setDraft: (draft) => set({ draft }),
+      setTab: (tab) => set({ tab }),
+      setTransmitting: (transmitting, txLabel = '') => set({ transmitting, txLabel, txProgress: 0 }),
+      setTxProgress: (txProgress) => set({ txProgress }),
+      setListening: (listening) =>
+        set(listening ? { listening } : { listening, phase: 'searching', progress: null, snrDb: -99, soundConfidence: 0 }),
+      setMetrics: ({ phase, snrDb, noiseDb, level }) => set({ phase, snrDb, noiseDb, level }),
+      setProgress: (progress) => set({ progress }),
+      setSoundDirection: (soundBearing, soundConfidence, doaAvailable) =>
+        set({ soundBearing, soundConfidence, doaAvailable }),
+      setCompassHeading: (compassHeading) => set({ compassHeading }),
+      addMessage: (m) =>
+        set((s) => {
+          // The same frame is sent several times; suppress an identical repeat that
+          // lands within a few seconds of the one we already showed.
+          const now = Date.now();
+          const dupe = s.messages.find((p) => p.text === m.text && now - p.at < 15000);
+          if (dupe) return s;
+          const entry: Received = {
+            ...m,
+            id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
+            at: now,
+            profileId: s.profileId,
+          };
+          return { messages: [entry, ...s.messages].slice(0, 200) };
+        }),
+      clearMessages: () => set({ messages: [] }),
+      setNotice: (notice) => set({ notice }),
+      setError: (error) => set({ error }),
+      setSampleRate: (sampleRate) => set({ sampleRate }),
+      setSoundAlerts: (soundAlerts) => set({ soundAlerts }),
+      setActiveModal: (activeModal) => set({ activeModal }),
+      setSearchQuery: (searchQuery) => set({ searchQuery }),
+
+      setScanning: (scanning) => set(scanning ? { scanning } : { scanning, lockedBy: null }),
+      setScanMode: (scanMode) => set({ scanMode }),
+      setSquelchDb: (squelchDb) => set({ squelchDb }),
+      setAutoLock: (autoLock) => set({ autoLock }),
+      setLockedBy: (lockedBy) => set({ lockedBy }),
+
+      setAutoTranslate: (autoTranslate) => set({ autoTranslate }),
+      setTargetLang: (targetLang) => set({ targetLang }),
+      setAmbientLang: (ambientLang) => set({ ambientLang }),
+      setAmbientListening: (ambientListening) => set({ ambientListening }),
+      addTranslation: (t) => set((s) => ({ translations: [t, ...s.translations].slice(0, 200) })),
+      patchTranslation: (id, patch) =>
+        set((s) => ({ translations: s.translations.map((t) => (t.id === id ? { ...t, ...patch } : t)) })),
+      clearTranslations: () => set({ translations: [] }),
     }),
-  clearMessages: () => set({ messages: [] }),
-  setNotice: (notice) => set({ notice }),
-  setError: (error) => set({ error }),
-  setSampleRate: (sampleRate) => set({ sampleRate }),
-  setSoundAlerts: (soundAlerts) => set({ soundAlerts }),
-  setActiveModal: (activeModal) => set({ activeModal }),
-  setSearchQuery: (searchQuery) => set({ searchQuery }),
-
-  setScanning: (scanning) => set(scanning ? { scanning } : { scanning, lockedBy: null }),
-  setScanMode: (scanMode) => set({ scanMode }),
-  setSquelchDb: (squelchDb) => set({ squelchDb }),
-  setAutoLock: (autoLock) => set({ autoLock }),
-  setLockedBy: (lockedBy) => set({ lockedBy }),
-
-  setAutoTranslate: (autoTranslate) => set({ autoTranslate }),
-  setTargetLang: (targetLang) => set({ targetLang }),
-  setAmbientLang: (ambientLang) => set({ ambientLang }),
-  setAmbientListening: (ambientListening) => set({ ambientListening }),
-  addTranslation: (t) => set((s) => ({ translations: [t, ...s.translations].slice(0, 200) })),
-  patchTranslation: (id, patch) =>
-    set((s) => ({ translations: s.translations.map((t) => (t.id === id ? { ...t, ...patch } : t)) })),
-  clearTranslations: () => set({ translations: [] }),
-}));
+    {
+      name: 'whisperwave',
+      version: 1,
+      storage: createJSONStorage(() => safeStorage),
+      partialize: (s): Persisted => ({
+        profileId: s.profileId,
+        volume: s.volume,
+        drive: s.drive,
+        soundAlerts: s.soundAlerts,
+        squelchDb: s.squelchDb,
+        autoLock: s.autoLock,
+        scanMode: s.scanMode,
+        autoTranslate: s.autoTranslate,
+        targetLang: s.targetLang,
+        ambientLang: s.ambientLang,
+        // Raw bytes do not survive JSON; they are the UTF-8 of the text anyway.
+        messages: s.messages.map(({ bytes: _bytes, ...rest }) => rest),
+      }),
+      merge: (stored, current) => {
+        const p = (stored ?? {}) as Partial<Persisted>;
+        return {
+          ...current,
+          ...p,
+          profileId: p.profileId && PROFILES[p.profileId] ? p.profileId : current.profileId,
+          messages: Array.isArray(p.messages)
+            ? p.messages.map((m) => ({ ...m, bytes: new TextEncoder().encode(m.text) }))
+            : current.messages,
+        };
+      },
+    },
+  ),
+);
 
 /** Start the ambient recogniser on the browser's own language when we can. */
 function defaultAmbientLang(): string {

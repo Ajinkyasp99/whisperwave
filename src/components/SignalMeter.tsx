@@ -1,5 +1,5 @@
 import { useDirectionFinder } from '../hooks/useDirectionFinder';
-import { Radio, Radar, ShieldCheck, Activity, AlertCircle, Compass, Navigation } from 'lucide-react';
+import { Radio, Radar, ShieldCheck, AlertCircle, Compass, Navigation } from 'lucide-react';
 
 function getCardinalDirection(deg: number): string {
   const norm = ((deg % 360) + 360) % 360;
@@ -14,10 +14,11 @@ function getCardinalDirection(deg: number): string {
 }
 
 /**
- * Stitch Spatial Radar & Link Margin Meter with Acoustic Direction Finding (DOA).
+ * Link margin meter, with a direction readout when the microphone can give one.
  *
- * Shows the real-time Direction of Arrival (DOA) of incoming acoustic/voice signals
- * combined with phone compass orientation and correlator gain.
+ * Direction needs a stereo track (see directionFinder.ts). On a mono
+ * microphone - nearly every phone and laptop - the radar shows the link
+ * margin only and says plainly why there is no bearing.
  */
 export function SignalMeter({ snrDb, phase }: { snrDb: number; phase: string }) {
   const {
@@ -26,7 +27,7 @@ export function SignalMeter({ snrDb, phase }: { snrDb: number; phase: string }) 
     compassHeading,
     compassSupported,
     compassActive,
-    isStereo,
+    available,
     listening,
     requestCompassPermission,
   } = useDirectionFinder();
@@ -47,14 +48,13 @@ export function SignalMeter({ snrDb, phase }: { snrDb: number; phase: string }) 
 
   const getPhaseDisplay = (p: string) => {
     switch (p) {
+      // The worklet's states: see STATE_NAMES in ww-demod.worklet.js.
       case 'searching':
         return { label: 'Scanning for Preamble Chirp', icon: <Radar className="h-3.5 w-3.5 animate-radar text-cyan-400" /> };
-      case 'preamble':
-        return { label: 'Preamble Lock Detected', icon: <Radio className="h-3.5 w-3.5 text-amber-400 animate-pulse" /> };
-      case 'header':
-        return { label: 'Demodulating Frame Header', icon: <Activity className="h-3.5 w-3.5 text-cyan-400 animate-pulse" /> };
-      case 'payload':
-        return { label: 'Assembling Payload Codeword', icon: <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 animate-pulse" /> };
+      case 'syncing':
+        return { label: 'Preamble Lock · Awaiting Sync', icon: <Radio className="h-3.5 w-3.5 text-amber-400 animate-pulse" /> };
+      case 'decoding':
+        return { label: 'Demodulating Frame Symbols', icon: <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 animate-pulse" /> };
       case 'stopped':
         return { label: 'Receiver Idle / Microphone Off', icon: <AlertCircle className="h-3.5 w-3.5 text-white/40" /> };
       default:
@@ -64,7 +64,7 @@ export function SignalMeter({ snrDb, phase }: { snrDb: number; phase: string }) 
 
   const phaseInfo = getPhaseDisplay(phase);
   const cardinal = getCardinalDirection(bearing);
-  const hasDirectionLock = listening && (usable || confidence > 0.25);
+  const hasDirectionLock = available && listening && confidence > 0.25;
 
   // Position of DOA blip on the radar circle (radius = 38px)
   const blipRadius = 38;
@@ -159,7 +159,16 @@ export function SignalMeter({ snrDb, phase }: { snrDb: number; phase: string }) 
                 style={{ transform: `rotate(${bearing}deg)` }}
               />
               <span className="text-[0.62rem] sm:text-[0.68rem] font-black uppercase tracking-[0.16em] text-white/80 truncate">
-                Sound Direction: <span className="accent-text num">{bearing.toString().padStart(3, '0')}° {cardinal}</span>
+                {available ? (
+                  <>
+                    Direction (beta):{' '}
+                    <span className="accent-text num">
+                      {hasDirectionLock ? `${bearing.toString().padStart(3, '0')}° ${cardinal}` : '—'}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-white/50">Direction: needs a stereo microphone</span>
+                )}
               </span>
             </div>
 
@@ -204,7 +213,11 @@ export function SignalMeter({ snrDb, phase }: { snrDb: number; phase: string }) 
 
             {/* Compass / Stereo Mic DOA Pill */}
             <div className="flex items-center gap-1.5">
-              {compassSupported && !compassActive ? (
+              {!available ? (
+                <span className="num rounded bg-white/[0.04] px-1.5 py-0.5 text-[0.58rem] font-bold text-white/50 border border-white/10">
+                  Mono mic · no direction
+                </span>
+              ) : compassSupported && !compassActive ? (
                 <button
                   type="button"
                   onClick={requestCompassPermission}
@@ -220,7 +233,7 @@ export function SignalMeter({ snrDb, phase }: { snrDb: number; phase: string }) 
                 </span>
               ) : (
                 <span className="num rounded bg-white/[0.04] px-1.5 py-0.5 text-[0.58rem] font-bold text-white/50 border border-white/10">
-                  {isStereo ? 'Stereo Phase DOA' : 'Acoustic Phase DOA'}
+                  Stereo L/R · experimental
                 </span>
               )}
             </div>

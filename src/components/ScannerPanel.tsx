@@ -62,9 +62,9 @@ export function ScannerPanel() {
   const listening = useStore((s) => s.listening);
 
   const summary = frame?.summary ?? null;
-  const tracks = frame?.tracks ?? [];
+  const tracks = useMemo(() => frame?.tracks ?? [], [frame]);
   const carrier = frame?.carrier ?? null;
-  const nyquist = sampleRate / 2;
+  const nyquist = (sampleRate ?? 48000) / 2;
 
   // One transmission fragments into many peaks in the FFT, so a band that is
   // carrying WhisperWave is listed once, as its strongest fragment.

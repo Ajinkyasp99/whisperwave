@@ -137,12 +137,22 @@ export interface RadioParams {
 }
 
 /**
- * Snap a profile to a concrete device. The decimation factor must be an
- * integer, so the realised bandwidth is `sampleRate / round(sampleRate / bw)`
- * rather than the requested value - both ends derive it the same way, so they
- * agree without negotiating.
+ * The one rate every profile is defined at, whatever the hardware runs at.
+ *
+ * The decimation factor must be an integer, so the realised chip rate is
+ * `sampleRate / round(sampleRate / bw)`. Derived from the device rate, that
+ * gave a 44.1 kHz laptop and a 48 kHz phone chip rates up to 4.8% apart - far
+ * beyond what the timing loop can track - and the two could never talk. Both
+ * ends now derive parameters at this rate and resample at the device edge
+ * (see resample.ts), so they agree without negotiating.
  */
-export function deriveParams(profile: Profile, sampleRate: number): RadioParams {
+export const LINK_SAMPLE_RATE = 48000;
+
+/**
+ * Snap a profile to concrete radio parameters. `sampleRate` defaults to the
+ * link rate; other values exist for tests and analysis only.
+ */
+export function deriveParams(profile: Profile, sampleRate: number = LINK_SAMPLE_RATE): RadioParams {
   const decim = Math.max(1, Math.round(sampleRate / profile.bw));
   const bw = sampleRate / decim;
   const nyquist = sampleRate / 2;
@@ -181,6 +191,14 @@ export function deriveParams(profile: Profile, sampleRate: number): RadioParams 
     maxPayloadBytes: 255 - profile.parity - 2,
     headerSymbols,
   };
+}
+
+/**
+ * Whether a device running at `deviceRate` can carry this profile at all.
+ * A 16 kHz Bluetooth headset, say, cannot reproduce an 18 kHz band.
+ */
+export function deviceSupports(params: RadioParams, deviceRate: number): boolean {
+  return params.bandHigh < (deviceRate / 2) * 0.96;
 }
 
 /** How many chirp symbols a payload of `payloadBytes` occupies. */
