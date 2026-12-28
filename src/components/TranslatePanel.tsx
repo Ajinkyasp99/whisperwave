@@ -1,29 +1,16 @@
 import { useState } from 'react';
+import { Copy, RefreshCw } from 'lucide-react';
 import { LANGUAGES, isRtl, languageOf } from '../i18n/languages';
 import { useLiveTranslate } from '../hooks/useLiveTranslate';
 import { useStore, type TranslationEntry } from '../store/useStore';
-import { Badge, Button, Panel, PanelTitle, Toggle } from './ui';
-import {
-  Languages,
-  Mic,
-  MicOff,
-  Radio,
-  Sparkles,
-  ShieldCheck,
-  CloudOff,
-  RefreshCw,
-  Copy,
-  Trash2,
-  Loader2,
-} from 'lucide-react';
+import { Button, Note, Section, Select, Toggle } from './ui';
 
-/**
- * Live translation feed.
- *
- * Anything the device receives - a decoded acoustic frame in any language, or
- * the speech in the room - is identified and rendered in one chosen language,
- * as it arrives.
- */
+const LANGUAGE_OPTIONS = LANGUAGES.map((l) => ({
+  value: l.code,
+  label: l.name === l.native ? l.name : `${l.name} (${l.native})`,
+}));
+
+/** Received messages, and optionally the room's own speech, in one language. */
 export function TranslatePanel() {
   const {
     translations,
@@ -57,248 +44,152 @@ export function TranslatePanel() {
   const setAutoTranslate = useStore((s) => s.setAutoTranslate);
   const clearTranslations = useStore((s) => s.clearTranslations);
 
-  const onDevice = status?.translator === 'available';
-
   return (
-    <Panel highlight={ambientListening} cornerMarks>
-      <PanelTitle
-        icon={<Languages className="h-4 w-4" />}
-        hint={onDevice ? 'ON-DEVICE' : status?.supported ? 'MODEL PENDING' : 'DETECT ONLY'}
-      >
-        On-the-fly Translation
-      </PanelTitle>
-
-      <div className="grid gap-2.5 sm:grid-cols-2">
-        <label className="block rounded-xl border border-white/[0.06] bg-white/[0.025] p-2.5">
-          <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-[0.14em] text-white/45">
-            Show everything in
-          </span>
-          <select
-            value={targetLang}
-            onChange={(e) => setTargetLang(e.target.value)}
-            aria-label="Target language"
-            className="w-full rounded-lg border border-white/10 bg-black/50 px-2 py-1.5 text-sm font-bold text-white outline-none focus:border-white/30"
-          >
-            {LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code} className="bg-slate-900">
-                {l.name} · {l.native}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="block rounded-xl border border-white/[0.06] bg-white/[0.025] p-2.5">
-          <span className="mb-1 block text-[0.62rem] font-bold uppercase tracking-[0.14em] text-white/45">
-            Room is speaking
-          </span>
-          <select
-            value={ambientLang}
-            onChange={(e) => changeAmbientLang(e.target.value)}
-            aria-label="Ambient speech language"
-            className="w-full rounded-lg border border-white/10 bg-black/50 px-2 py-1.5 text-sm font-bold text-white outline-none focus:border-white/30"
-          >
-            {LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code} className="bg-slate-900">
-                {l.name} · {l.native}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
-      <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
+    <>
+      <Select label="Show everything in" value={targetLang} onChange={setTargetLang} options={LANGUAGE_OPTIONS} />
+      <div className="mt-3">
         <Toggle
-          label="Translate decoded frames"
-          hint="Any language, identified and rendered as each frame lands"
-          icon={<Radio className="h-3.5 w-3.5" />}
+          label="Translate received messages"
+          hint="Works out the language of each message as it arrives."
           checked={autoTranslate}
           onChange={setAutoTranslate}
         />
+      </div>
+      <div className="mt-2">
+        <Note>
+          {status?.note ?? 'Checking what this browser can translate…'}
+          {downloadPct !== null && <span className="num block">Downloading the language model, {downloadPct}%</span>}
+        </Note>
+      </div>
+
+      <Section title="Speech in the room">
+        <Select label="People here are speaking" value={ambientLang} onChange={changeAmbientLang} options={LANGUAGE_OPTIONS} />
         <Button
-          variant={ambientListening ? 'danger' : 'secondary'}
           onClick={toggleAmbient}
           disabled={!speechSupported || speechMode === 'checking'}
-          icon={ambientListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-          className="w-full"
+          className="mt-3 w-full"
         >
-          {!speechSupported
-            ? 'Speech capture unsupported'
-            : ambientListening
-            ? 'Stop listening to the room'
-            : 'Translate the room live'}
+          {ambientListening ? 'Stop translating speech' : 'Translate speech'}
         </Button>
-      </div>
 
-      {askingConsent && (
-        <div className="mt-2.5 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-[0.7rem] leading-relaxed text-amber-100">
-          <p>
-            This browser recognises speech on its vendor's servers: while room translation is on, microphone audio
-            is sent over the network. Decoded WhisperWave frames are not affected and never leave the device.
-          </p>
-          <div className="mt-2 flex gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setCloudConsent(true);
-                setAskingConsent(false);
-                startAmbient();
-              }}
-            >
-              Send room audio
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setAskingConsent(false)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Where the translation is actually happening - worth being explicit
-          about in an app that otherwise touches no network at all. */}
-      <div
-        className={`mt-3 flex items-start gap-2 rounded-xl border p-2.5 text-[0.68rem] leading-relaxed ${
-          onDevice
-            ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-100/85'
-            : 'border-white/[0.08] bg-white/[0.025] text-white/55'
-        }`}
-      >
-        {onDevice ? (
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-        ) : (
-          <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-white/40" />
-        )}
-        <div className="min-w-0">
-          <p>{status?.note ?? 'Checking what this browser can translate…'}</p>
-          {downloadPct !== null && (
-            <p className="num mt-1 text-white/60">Downloading language model… {downloadPct}%</p>
-          )}
-          {speechMode === 'local' && (
-            <p className="mt-1 text-emerald-200/80">Room speech is recognised on this device.</p>
-          )}
-          {speechMode === 'cloud' && (
-            <p className="mt-1 text-amber-200/80">
-              Room translation sends microphone audio to the browser vendor's speech service{ambientListening ? ' (active now)' : ''}.
-              Decoded frames never leave the device.
+        {askingConsent && (
+          <div className="mt-3 rounded-2xl bg-plum-700 p-4">
+            <p className="text-[0.95rem] leading-relaxed text-cream">
+              This browser recognises speech on its maker&apos;s servers. While this is on, sound from your microphone is
+              sent over the network. WhisperWave messages are not affected and never leave this device.
             </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button
+                variant="accent"
+                onClick={() => {
+                  setCloudConsent(true);
+                  setAskingConsent(false);
+                  startAmbient();
+                }}
+              >
+                Send room audio
+              </Button>
+              <Button onClick={() => setAskingConsent(false)}>Cancel</Button>
+            </div>
+          </div>
+        )}
+
+        <div className="mt-3">
+          {speechMode === 'unsupported' && <Note>This browser cannot recognise speech.</Note>}
+          {speechMode === 'local' && <Note>Speech is recognised on this device.</Note>}
+          {speechMode === 'cloud' && !askingConsent && (
+            <Note tone={ambientListening ? 'warn' : 'plain'}>
+              {ambientListening
+                ? "Microphone audio is being sent to the browser maker's speech service."
+                : "This sends microphone audio to the browser maker's speech service. You are asked first."}
+            </Note>
           )}
         </div>
-      </div>
-
-      {speechError && (
-        <p className="mt-2 rounded-xl border border-rose-400/30 bg-rose-400/10 p-2.5 text-[0.68rem] text-rose-100">
-          {speechError}
-        </p>
-      )}
-
-      {ambientListening && (
-        <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-white/10 bg-black/40 p-2.5">
-          <span className="flex h-2 w-2 shrink-0 rounded-full accent-bg animate-pulse" />
-          <p className="min-w-0 flex-1 truncate text-xs italic text-white/60">
+        {speechError && (
+          <p role="alert" className="mt-3 text-[0.95rem] text-coral">
+            {speechError}
+          </p>
+        )}
+        {ambientListening && (
+          <p className="mt-3 text-lg text-cream" aria-live="off">
             {interim || 'Listening for speech…'}
           </p>
-        </div>
-      )}
-
-      <div className="mt-4 mb-2 flex items-center justify-between">
-        <h3 className="text-[0.66rem] font-extrabold uppercase tracking-[0.18em] text-white/55">Live feed</h3>
-        {translations.length > 0 && (
-          <Button size="sm" variant="ghost" onClick={clearTranslations} icon={<Trash2 className="h-3.5 w-3.5" />}>
-            Clear
-          </Button>
         )}
-      </div>
+      </Section>
 
-      {translations.length === 0 ? (
-        <p className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-3 text-xs leading-relaxed text-white/50">
-          Nothing translated yet. Decode a frame, or start listening to the room, and each line appears here in{' '}
-          <strong className="text-white/75">{languageOf(targetLang)?.name ?? targetLang}</strong> with the language it
-          came from named alongside it.
-        </p>
-      ) : (
-        <ul className="max-h-[26rem] space-y-2 overflow-y-auto pr-0.5">
-          {translations.map((t) => (
-            <TranslationRow key={t.id} entry={t} onRetry={retranslate} />
-          ))}
-        </ul>
-      )}
-    </Panel>
+      <Section
+        title="Translations"
+        aside={translations.length > 0 && <Button onClick={clearTranslations}>Clear</Button>}
+      >
+        {translations.length === 0 ? (
+          <Note>
+            Nothing yet. Received messages appear here in {languageOf(targetLang)?.name ?? targetLang}, with the language
+            they came from.
+          </Note>
+        ) : (
+          <ul className="space-y-6">
+            {translations.map((t) => (
+              <TranslationRow key={t.id} entry={t} onRetry={retranslate} />
+            ))}
+          </ul>
+        )}
+      </Section>
+    </>
   );
 }
 
-function TranslationRow({
-  entry,
-  onRetry,
-}: {
-  entry: TranslationEntry;
-  onRetry: (e: TranslationEntry) => void;
-}) {
+function TranslationRow({ entry, onRetry }: { entry: TranslationEntry; onRetry: (e: TranslationEntry) => void }) {
   const pending = entry.engine === 'pending';
-  const untranslated = entry.engine === 'none';
-  const time = new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const translated = entry.engine === 'on-device' && entry.translated && entry.translated !== entry.original;
+  const time = new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
   return (
-    <li className="rounded-xl border border-white/[0.09] bg-white/[0.03] p-2.5">
-      <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-        <Badge tone={entry.origin === 'acoustic' ? 'accent' : 'neutral'} icon={entry.origin === 'acoustic' ? <Radio className="h-3 w-3" /> : <Mic className="h-3 w-3" />}>
-          {entry.origin === 'acoustic' ? 'Decoded frame' : 'Room speech'}
-        </Badge>
-        <Badge tone={pending ? 'neutral' : untranslated ? 'warn' : 'success'}>
-          {pending ? 'Identifying…' : entry.language.name}
-        </Badge>
-        {!pending && entry.language.confidence > 0 && (
-          <span className="num text-[0.58rem] text-white/35">
-            {Math.round(entry.language.confidence * 100)}% sure
-          </span>
-        )}
-        {entry.engine === 'on-device' && (
-          <span className="flex items-center gap-1 text-[0.58rem] font-bold text-emerald-300/80">
-            <Sparkles className="h-3 w-3" /> on-device
-          </span>
-        )}
-        <span className="num ml-auto text-[0.58rem] text-white/35">{time}</span>
-      </div>
-
-      <p
-        dir={isRtl(entry.language.code) ? 'rtl' : 'ltr'}
-        className="text-[0.72rem] leading-relaxed text-white/45"
-      >
-        {entry.original}
-      </p>
-
-      <div className="mt-1.5 flex items-start gap-2 border-t border-white/[0.07] pt-1.5">
-        {pending ? (
-          <span className="flex items-center gap-2 text-sm text-white/50">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> translating…
-          </span>
-        ) : (
-          <p className="min-w-0 flex-1 text-sm font-semibold leading-relaxed text-white">
+    <li>
+      <div className="flex items-start gap-1">
+        <div className="min-w-0 flex-1">
+          <p dir="auto" className="break-words text-lg font-semibold leading-snug text-cream">
             {entry.translated || entry.original}
           </p>
-        )}
+          {translated && (
+            <p dir={isRtl(entry.language.code) ? 'rtl' : 'ltr'} className="mt-1 break-words text-[0.95rem] text-lilac">
+              {entry.original}
+            </p>
+          )}
+          <p className="num mt-1 text-sm text-lilac">
+            {time}, {entry.origin === 'acoustic' ? 'message' : 'speech'}
+            {pending ? ', translating…' : `, ${entry.language.name}`}
+            {!pending && entry.language.confidence > 0 && ` (${Math.round(entry.language.confidence * 100)}% sure)`}
+          </p>
+        </div>
         {!pending && (
-          <div className="flex shrink-0 gap-1">
-            <button
-              type="button"
-              aria-label="Copy translation"
-              onClick={() => void navigator.clipboard?.writeText(entry.translated || entry.original)}
-              className="no-tap rounded-lg p-1.5 text-white/40 transition hover:bg-white/10 hover:text-white"
+          <>
+            <IconButton
+              label="Copy translation"
+              onClick={() => void navigator.clipboard?.writeText(entry.translated || entry.original).catch(() => {})}
             >
-              <Copy className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Translate again"
-              onClick={() => onRetry(entry)}
-              className="no-tap rounded-lg p-1.5 text-white/40 transition hover:bg-white/10 hover:text-white"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
-          </div>
+              <Copy className="h-5 w-5" aria-hidden />
+            </IconButton>
+            <IconButton label="Translate again" onClick={() => onRetry(entry)}>
+              <RefreshCw className="h-5 w-5" aria-hidden />
+            </IconButton>
+          </>
         )}
       </div>
-
-      {entry.note && <p className="mt-1.5 text-[0.62rem] leading-relaxed text-amber-200/70">{entry.note}</p>}
+      {entry.note && <p className="mt-1 text-sm leading-relaxed text-amber">{entry.note}</p>}
     </li>
+  );
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className="no-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-lilac transition-colors hover:bg-plum-700 hover:text-cream"
+    >
+      {children}
+    </button>
   );
 }

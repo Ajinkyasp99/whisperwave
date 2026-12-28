@@ -1,237 +1,244 @@
+import { useCallback, useRef, useState } from 'react';
+import { HelpCircle, Languages, MessageSquare, Radar, SlidersHorizontal, X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
+import { DiagnosticsModal } from './components/DiagnosticsModal';
+import { Dock } from './components/Dock';
+import { GuideModal } from './components/GuideModal';
+import { MessageLog } from './components/MessageLog';
+import { Bar, Readouts, SignalStrip } from './components/Readouts';
+import { Receipt } from './components/Receipt';
+import { RecentMessages } from './components/RecentMessages';
+import { ScannerPanel } from './components/ScannerPanel';
+import { SettingsPanel } from './components/SettingsPanel';
+import { Terrain } from './components/Terrain';
+import { TranslatePanel } from './components/TranslatePanel';
+import { Sheet } from './components/ui';
 import { PROFILES } from './dsp/profiles';
 import { useEngineBridge } from './hooks/useEngineBridge';
-import { useWakeLock } from './hooks/useWakeLock';
 import { DESKTOP_QUERY, useMediaQuery } from './hooks/useMediaQuery';
-import { useShallow } from 'zustand/react/shallow';
-import { useStore, type Tab } from './store/useStore';
-import { Header } from './components/Header';
-import { GuideModal } from './components/GuideModal';
-import { DiagnosticsModal } from './components/DiagnosticsModal';
-import { ListenPanel } from './components/ListenPanel';
-import { MessageLog } from './components/MessageLog';
-import { ProfilePicker } from './components/ProfilePicker';
-import { Receipt } from './components/Receipt';
-import { SendPanel } from './components/SendPanel';
-import { ScannerPanel } from './components/ScannerPanel';
-import { TranslatePanel } from './components/TranslatePanel';
-import {
-  Send,
-  Mic,
-  MessageSquare,
-  AlertTriangle,
-  Info,
-  X,
-  Radio,
-  Radar,
-} from 'lucide-react';
+import { useReceiver } from './hooks/useReceiver';
+import { useWakeLock } from './hooks/useWakeLock';
+import { useStore, type PanelId } from './store/useStore';
 
-const TABS: Array<{ id: Tab; label: string; icon: typeof Send }> = [
-  { id: 'transceiver', label: 'Transceiver', icon: Radio },
-  { id: 'send', label: 'Transmit', icon: Send },
-  { id: 'listen', label: 'Receive', icon: Mic },
-  { id: 'scanner', label: 'Scan', icon: Radar },
-  { id: 'log', label: 'Messages', icon: MessageSquare },
+const PANELS: Array<{ id: PanelId; label: string; icon: typeof Radar }> = [
+  { id: 'messages', label: 'Messages', icon: MessageSquare },
+  { id: 'scan', label: 'Scan', icon: Radar },
+  { id: 'translate', label: 'Translate', icon: Languages },
+  { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
 ];
 
-function Banner({
-  tone,
-  text,
-  onDismiss,
-}: {
-  tone: 'error' | 'notice';
-  text: string;
-  onDismiss: () => void;
-}) {
-  const isError = tone === 'error';
-  const cls = isError
-    ? 'border-rose-500/40 bg-rose-500/15 text-rose-100 shadow-[0_0_25px_-5px_rgba(244,63,94,0.4)]'
-    : 'border-amber-400/40 bg-amber-400/15 text-amber-100 shadow-[0_0_25px_-5px_rgba(251,191,36,0.4)]';
-
+function Banner({ tone, text, onDismiss }: { tone: 'error' | 'notice'; text: string; onDismiss: () => void }) {
   return (
     <div
-      className={`no-print flex items-start gap-3 rounded-2xl border p-3.5 sm:p-4 text-xs sm:text-sm backdrop-blur-2xl transition-all ${cls}`}
+      role={tone === 'error' ? 'alert' : 'status'}
+      className={`pointer-events-auto mx-auto mt-2 flex w-full max-w-2xl items-center gap-3 rounded-2xl py-1.5 pl-5 pr-1.5 text-[0.95rem] font-medium leading-snug text-plum-950 ${
+        tone === 'error' ? 'bg-coral' : 'bg-lilac'
+      }`}
     >
-      {isError ? (
-        <AlertTriangle className="h-5 w-5 shrink-0 text-rose-400 mt-0.5" />
-      ) : (
-        <Info className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
-      )}
-      <p className="flex-1 leading-relaxed font-medium">{text}</p>
+      <p className="flex-1 py-1.5">{text}</p>
       <button
         type="button"
         onClick={onDismiss}
-        aria-label="Dismiss banner"
-        className="no-tap shrink-0 rounded-lg p-1 text-white/60 hover:bg-white/10 hover:text-white transition"
+        aria-label="Dismiss"
+        className="no-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-xl hover:bg-plum-950/10"
       >
-        <X className="h-4 w-4" />
+        <X className="h-5 w-5" aria-hidden />
       </button>
     </div>
   );
 }
 
-export default function App() {
-  useEngineBridge();
+/** `stacked` is the phone's bottom bar; `compact` drops the words when a sheet takes the room. */
+function PanelNav({ stacked = false, compact = false }: { stacked?: boolean; compact?: boolean }) {
+  const { panel, setPanel, scanning, count } = useStore(
+    useShallow((s) => ({ panel: s.panel, setPanel: s.setPanel, scanning: s.scanning, count: s.messages.length })),
+  );
+  return (
+    <nav aria-label="Tools" className={`pointer-events-auto flex ${stacked ? 'mt-1.5' : compact ? '' : 'gap-1'}`}>
+      {PANELS.map(({ id, label, icon: Icon }) => (
+        <button
+          key={id}
+          type="button"
+          aria-expanded={panel === id}
+          title={compact ? label : undefined}
+          onClick={() => setPanel(panel === id ? null : id)}
+          className={`no-tap flex items-center justify-center rounded-full font-semibold transition-colors hover:text-cream ${
+            stacked ? 'h-12 flex-1 flex-col gap-0.5 text-[0.8rem]' : `h-11 gap-2 text-[0.95rem] ${compact ? 'w-11' : 'px-4'}`
+          } ${panel === id ? 'bg-plum-700 text-cream' : 'text-lilac'}`}
+        >
+          <span className="relative">
+            <Icon className="h-5 w-5" aria-hidden />
+            {id === 'scan' && scanning && (
+              <span className="absolute -right-1.5 -top-1 h-2.5 w-2.5 rounded-full bg-amber" aria-hidden />
+            )}
+          </span>
+          <span className={compact ? 'sr-only' : 'num whitespace-nowrap'}>
+            {label}
+            {id === 'messages' && count > 0 ? ` ${count}` : ''}
+            {id === 'scan' && scanning ? <span className="sr-only"> (running)</span> : null}
+          </span>
+        </button>
+      ))}
+    </nav>
+  );
+}
 
-  const { profileId, tab, setTab, listening, transmitting, error, notice, setError, setNotice, messages, activeModal, setActiveModal, scanning } = useStore(
+/** How much of the arriving message has been heard so far. */
+function Arriving() {
+  // While sending, the microphone mostly hears this device itself.
+  const progress = useStore((s) => (s.transmitting ? null : s.progress));
+  if (!progress) return null;
+  const pct = Math.min(100, Math.round((progress.have / Math.max(1, progress.need)) * 100));
+  return (
+    <div className="mt-3 flex items-center gap-3">
+      <Bar pct={pct} />
+      <span className="num shrink-0 text-[0.95rem] font-semibold">
+        {progress.stage === 'header' ? 'Starting' : `${pct}%`}
+      </span>
+    </div>
+  );
+}
+
+function useStatus() {
+  const { profileId, transmitting, txKind, listening, phase, progress, scanning } = useStore(
     useShallow((s) => ({
       profileId: s.profileId,
-      tab: s.tab,
-      setTab: s.setTab,
-      listening: s.listening,
       transmitting: s.transmitting,
-      error: s.error,
-      notice: s.notice,
-      setError: s.setError,
-      setNotice: s.setNotice,
-      messages: s.messages,
-      activeModal: s.activeModal,
-      setActiveModal: s.setActiveModal,
+      txKind: s.txKind,
+      listening: s.listening,
+      phase: s.phase,
+      progress: s.progress,
       scanning: s.scanning,
     })),
   );
+  const name = PROFILES[profileId].name;
+  if (transmitting) return txKind === 'range test' ? 'Testing the range' : `Sending on ${name}`;
+  if (listening) {
+    if (progress || phase === 'decoding') return 'Receiving';
+    return phase === 'syncing' ? 'Signal found' : `Listening on ${name}`;
+  }
+  return scanning ? 'Scanning the room' : 'Ready to send';
+}
 
-  useWakeLock(listening || transmitting || scanning);
+export default function App() {
+  useEngineBridge();
+
+  const { profileId, listening, transmitting, scanning, phase, error, notice, setError, setNotice, activeModal, setActiveModal, panel, setPanel } =
+    useStore(
+      useShallow((s) => ({
+        profileId: s.profileId,
+        listening: s.listening,
+        transmitting: s.transmitting,
+        scanning: s.scanning,
+        phase: s.phase,
+        error: s.error,
+        notice: s.notice,
+        setError: s.setError,
+        setNotice: s.setNotice,
+        activeModal: s.activeModal,
+        setActiveModal: s.setActiveModal,
+        panel: s.panel,
+        setPanel: s.setPanel,
+      })),
+    );
+  const receiver = useReceiver();
+  const status = useStatus();
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  const [loudest, setLoudest] = useState<number | null>(null);
+  const clearing = useRef<HTMLDivElement>(null);
+  const closePanel = useCallback(() => setPanel(null), [setPanel]);
 
-  const accent = PROFILES[profileId].accent;
+  // On a wide screen an open sheet sits beside the terrain, not over it.
+  const beside = isDesktop && panel !== null;
+
+  const live = listening || transmitting || scanning;
+  useWakeLock(live);
 
   return (
-    <div data-accent={accent} className="min-h-full flex flex-col justify-between">
-      <div className="mx-auto w-full max-w-6xl px-3 sm:px-4 pb-32 sm:pb-36 lg:pb-12">
-        <Header />
+    <>
+      <main
+        // A phone's sheet covers everything, so nothing under it may take focus.
+        inert={panel !== null && !isDesktop}
+        data-phase={listening ? phase : 'stopped'}
+        className={`no-print relative isolate flex h-dvh min-h-[35rem] flex-col overflow-hidden ${beside ? 'mr-[460px]' : ''}`}
+      >
+        <Terrain profileId={profileId} live={live} clearing={clearing} onLoudest={setLoudest} />
 
-        <div className="space-y-4 sm:space-y-5">
+        {/* Everything above the canvas lets drags through, except real controls. */}
+        <div className="safe-t safe-b pointer-events-none relative flex min-h-0 flex-1 flex-col px-3.5 [--pad:12px] sm:px-8 lg:[--pad:22px]">
+          <header className="flex items-center justify-between gap-3">
+            <span className="text-xl font-semibold tracking-tight lg:text-[1.4rem]">WhisperWave</span>
+            <div className="pointer-events-auto flex items-center gap-2">
+              {isDesktop && <PanelNav compact={beside} />}
+              {isDesktop && !beside && (
+                <button
+                  type="button"
+                  aria-label="How it works"
+                  onClick={() => setActiveModal('guide')}
+                  className="flex h-11 w-11 items-center justify-center rounded-full text-lilac transition-colors hover:text-cream"
+                >
+                  <HelpCircle className="h-5 w-5" aria-hidden />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void receiver.toggle()}
+                className={`no-tap min-h-11 whitespace-nowrap rounded-full px-5 text-[0.95rem] font-semibold transition-colors ${
+                  listening
+                    ? 'bg-plum-800 text-cream ring-[1.5px] ring-inset ring-plum-400 hover:bg-plum-700'
+                    : 'bg-cream text-plum-950 hover:bg-white'
+                }`}
+              >
+                {listening ? 'Stop listening' : 'Start listening'}
+              </button>
+            </div>
+          </header>
+
           {error && <Banner tone="error" text={error} onDismiss={() => setError(null)} />}
           {notice && <Banner tone="notice" text={notice} onDismiss={() => setNotice(null)} />}
 
-          <div className="no-print">
-            <ProfilePicker />
+          <div className="mt-4 flex items-start justify-between gap-8 lg:mt-6 lg:h-0 lg:overflow-visible">
+            <div className="w-full lg:w-72">
+              <h1 aria-live="polite" className="text-balance text-[2rem] font-semibold leading-[1.08] tracking-tight lg:text-[2.6rem]">
+                {status}
+              </h1>
+              <Arriving />
+              <RecentMessages />
+            </div>
+            {isDesktop && !beside && <Readouts loudest={loudest} />}
           </div>
 
-          {/*
-            One layout or the other is mounted, never both: a CSS-hidden copy
-            would still run its spectrum loop and store subscriptions.
-          */}
-          {isDesktop ? (
-            <>
-              {/* Desktop Dual-Column Instrumentation Grid (Equal Height Panels) */}
-              <div className="no-print grid grid-cols-2 gap-5 items-stretch">
-                <SendPanel />
-                <ListenPanel />
-              </div>
+          <div ref={clearing} className="min-h-0 flex-1" />
 
-              {/* Desktop Full-Width Verified Message Stream (Directly Below) */}
-              <div className="no-print">
-                <MessageLog />
-              </div>
-            </>
-          ) : (
-            <div className="no-print space-y-4 sm:space-y-5">
-              {tab === 'transceiver' && (
-                <>
-                  <SendPanel />
-                  <ListenPanel />
-                  <MessageLog />
-                </>
-              )}
-              {tab === 'send' && <SendPanel />}
-              {tab === 'listen' && <ListenPanel />}
-              {tab === 'log' && <MessageLog />}
-            </div>
-          )}
-
-          {/*
-            The scanner is mounted once and revealed by CSS: on desktop it sits
-            below the instrumentation grid, on mobile it is the Scan tab. A
-            second React instance would mean a second auto-lock loop and a
-            duplicated translation queue.
-          */}
-          <div className={`no-print ${tab === 'scanner' ? '' : 'hidden lg:block'}`}>
-            <div className="grid gap-4 sm:gap-5 lg:grid-cols-2">
-              <ScannerPanel />
-              <TranslatePanel />
-            </div>
+          <div className="pointer-events-auto">
+            {(!isDesktop || beside) && <SignalStrip />}
+            <Dock />
+            {!isDesktop && <PanelNav stacked />}
           </div>
-
-          <Receipt />
-
-          <footer className="no-print pt-6 sm:pt-8 pb-3 text-center text-[0.68rem] sm:text-[0.7rem] leading-relaxed text-white/40">
-            <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-semibold uppercase tracking-wider">
-              <span className="accent-text">Chirp Spread Spectrum (CSS)</span>
-              <span>·</span>
-              <span className="text-white/70">Reed–Solomon FEC (GF256)</span>
-              <span>·</span>
-              <span className="text-white/70">CRC-16 Integrity</span>
-              <span>·</span>
-              <span className="text-emerald-400">Zero Network Dependency</span>
-            </div>
-            <div className="mt-1.5 text-[0.62rem] sm:text-[0.65rem] text-white/30">
-              WhisperWave transmits digital bytes through sound using physical acoustic correlation.
-            </div>
-          </footer>
         </div>
-      </div>
+      </main>
 
-      {/* Stitch Mobile Floating Glassmorphic Bottom Navigation Bar */}
-      <nav className="no-print safe-b fixed bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-sm sm:max-w-md z-50 rounded-full bg-[#070e1e]/90 backdrop-blur-2xl border border-cyan-500/30 shadow-[0_8px_32px_rgba(0,0,0,0.85),0_0_20px_rgba(6,182,212,0.15)] lg:hidden p-1.5 flex justify-around items-center">
-        {TABS.map((t) => {
-          const active = tab === t.id;
-          const Icon = t.icon;
-          const badge = t.id === 'log' && messages.length > 0 ? messages.length : null;
-          const live = t.id === 'scanner' && scanning;
+      {/*
+        Scan and Translate are mounted once and hidden, never unmounted: the
+        scanner's auto-lock and the translation of each arriving message keep
+        running while their sheets are closed.
+      */}
+      <Sheet title="Messages" isOpen={panel === 'messages'} onClose={closePanel}>
+        <MessageLog />
+      </Sheet>
+      <Sheet title="Scan" isOpen={panel === 'scan'} onClose={closePanel}>
+        <ScannerPanel />
+      </Sheet>
+      <Sheet title="Translate" isOpen={panel === 'translate'} onClose={closePanel}>
+        <TranslatePanel />
+      </Sheet>
+      <Sheet title="Settings" isOpen={panel === 'settings'} onClose={closePanel}>
+        {panel === 'settings' && <SettingsPanel />}
+      </Sheet>
 
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              aria-current={active ? 'page' : undefined}
-              className={`no-tap relative flex flex-1 flex-col items-center justify-center py-1.5 text-xs font-bold transition-all duration-200 active:scale-95 rounded-full ${
-                active ? 'text-white' : 'text-white/45 hover:text-white/75'
-              }`}
-            >
-              {active && (
-                <div
-                  className="absolute inset-0 rounded-full bg-white/[0.08] border border-white/20 neon-glow -z-10"
-                  style={{
-                    borderColor: 'var(--accent)',
-                  }}
-                />
-              )}
-              <div className="relative">
-                <Icon
-                  className="h-4 w-4 sm:h-5 sm:w-5 mb-0.5"
-                  style={{ color: active ? 'var(--accent)' : undefined }}
-                />
-                {badge && (
-                  <span className="num absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-cyan-400 px-1 text-[0.55rem] font-black text-slate-950 shadow-md">
-                    {badge}
-                  </span>
-                )}
-                {live && (
-                  <span className="absolute -right-1.5 -top-1 h-2 w-2 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
-                )}
-              </div>
-              <span
-                className="text-[0.62rem] sm:text-[0.68rem] tracking-wider uppercase"
-                style={{ color: active ? 'var(--accent)' : undefined }}
-              >
-                {t.label}
-              </span>
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* Interactive Modals */}
-      <GuideModal
-        isOpen={activeModal === 'guide'}
-        onClose={() => setActiveModal(null)}
-      />
-      <DiagnosticsModal
-        isOpen={activeModal === 'diagnostics'}
-        onClose={() => setActiveModal(null)}
-      />
-    </div>
+      <GuideModal isOpen={activeModal === 'guide'} onClose={() => setActiveModal(null)} />
+      <DiagnosticsModal isOpen={activeModal === 'diagnostics'} onClose={() => setActiveModal(null)} />
+      <Receipt />
+    </>
   );
 }

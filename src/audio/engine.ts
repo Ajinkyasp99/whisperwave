@@ -74,7 +74,8 @@ export class AcousticEngine {
   private source: MediaStreamAudioSourceNode | null = null;
   private worklet: AudioWorkletNode | null = null;
   private sink: GainNode | null = null;
-  private analyser: AnalyserNode | null = null;
+  private micTap: AnalyserNode | null = null;
+  private outputTap: AnalyserNode | null = null;
   private moduleLoaded = false;
 
   private assembler: FrameAssembler | null = null;
@@ -97,8 +98,25 @@ export class AcousticEngine {
     return this.ctx?.sampleRate ?? 48000;
   }
 
-  get spectrumAnalyser(): AnalyserNode | null {
-    return this.analyser;
+  /** What the microphone hears, for the terrain. Null while it is closed. */
+  get micAnalyser(): AnalyserNode | null {
+    return this.micTap;
+  }
+
+  /** What this device is playing, for the terrain. Null when it is silent. */
+  get outputAnalyser(): AnalyserNode | null {
+    return this.outputTap;
+  }
+
+  /**
+   * Short, unsmoothed windows: a Stealth chirp lasts 27 ms, so a longer FFT
+   * would blur the sweep into one flat block across the band.
+   */
+  private createTap(ctx: AudioContext): AnalyserNode {
+    const tap = ctx.createAnalyser();
+    tap.fftSize = 512;
+    tap.smoothingTimeConstant = 0;
+    return tap;
   }
 
   /**
@@ -164,11 +182,14 @@ export class AcousticEngine {
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(ctx.destination);
+    const tap = this.createTap(ctx);
+    src.connect(tap);
 
     const startedAt = ctx.currentTime;
     const duration = buffer.duration;
     src.start();
     this.playing = src;
+    this.outputTap = tap;
 
     const tick = () => {
       if (this.playing !== src) return;
@@ -181,6 +202,7 @@ export class AcousticEngine {
     src.onended = () => {
       if (this.playing === src) {
         this.playing = null;
+        this.outputTap = null;
         this.cb.onTransmitProgress?.(1);
       }
     };
@@ -190,6 +212,7 @@ export class AcousticEngine {
   stopTransmit() {
     if (this.txTimer !== null) cancelAnimationFrame(this.txTimer);
     this.txTimer = null;
+    this.outputTap = null;
     if (this.playing) {
       try {
         this.playing.stop();
@@ -225,10 +248,8 @@ export class AcousticEngine {
       }
       this.source = ctx.createMediaStreamSource(this.stream);
       spatialAnalyzer.setTrack(track ?? null);
-      this.analyser = ctx.createAnalyser();
-      this.analyser.fftSize = 4096;
-      this.analyser.smoothingTimeConstant = 0.55;
-      this.source.connect(this.analyser);
+      this.micTap = this.createTap(ctx);
+      this.source.connect(this.micTap);
     }
     this.micUsers.add(user);
     return this.source as MediaStreamAudioSourceNode;
@@ -240,7 +261,7 @@ export class AcousticEngine {
     if (this.micUsers.size > 0) return;
     this.source?.disconnect();
     this.source = null;
-    this.analyser = null;
+    this.micTap = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
   }

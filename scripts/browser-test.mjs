@@ -99,7 +99,7 @@ await send('Page.enable');
 await send('Page.navigate', { url: ORIGIN });
 await sleep(2500);
 
-const heading = await evaluate("document.querySelector('h1, .text-\\\\[0\\\\.95rem\\\\]')?.textContent ?? document.title");
+const heading = await evaluate("document.querySelector('h1')?.textContent ?? document.title");
 console.log(`  page loaded: ${heading}`);
 
 const rendered = await evaluate("document.getElementById('root')?.children.length > 0");
@@ -131,10 +131,8 @@ for (let i = 0; i < budget; i++) {
   if (found) break;
 }
 
-// The signal meter's status line names the demodulator state.
-const phase = await evaluate(
-  `(document.body.innerText.match(/Scanning for Preamble Chirp|Preamble Lock · Awaiting Sync|Demodulating Frame Symbols|Receiver Idle/) || ['unknown'])[0]`,
-);
+// The page's root element carries the demodulator state.
+const phase = await evaluate(`document.querySelector('[data-phase]')?.dataset.phase ?? 'unknown'`);
 await send('Page.captureScreenshot', { format: 'png' })
   .then((s) => writeFileSync(process.env.SHOT || join(work, 'shot.png'), Buffer.from(s.data, 'base64')))
   .catch(() => {});

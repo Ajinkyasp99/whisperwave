@@ -36,8 +36,8 @@ export default defineConfig({
         description: 'Data through the air, no networks required.',
         display: 'standalone',
         orientation: 'portrait',
-        background_color: '#070912',
-        theme_color: '#070912',
+        background_color: '#180a31',
+        theme_color: '#180a31',
         icons: [
           { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
           { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' },

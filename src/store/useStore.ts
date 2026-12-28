@@ -12,7 +12,16 @@ export interface Received extends DecodedMessage {
   profileId: ProfileId;
 }
 
-export type Tab = 'transceiver' | 'send' | 'listen' | 'scanner' | 'log';
+/** The side sheet open over the terrain, if any. */
+export type PanelId = 'messages' | 'scan' | 'translate' | 'settings';
+
+/** The last message this device finished sending. */
+export interface Sent {
+  id: string;
+  text: string;
+  at: number;
+  profileId: ProfileId;
+}
 
 /** One line in the on-the-fly translation feed. */
 export interface TranslationEntry {
@@ -36,11 +45,14 @@ interface State {
   volume: number;
   drive: number;
   draft: string;
-  tab: Tab;
+  panel: PanelId | null;
+  /** How far the terrain is turned, in degrees. */
+  yaw: number;
 
   transmitting: boolean;
   txProgress: number;
-  txLabel: string;
+  txKind: 'message' | 'range test' | null;
+  sent: Sent | null;
 
   listening: boolean;
   phase: ReceiverPhase;
@@ -82,8 +94,11 @@ interface State {
   setVolume: (v: number) => void;
   setDrive: (v: number) => void;
   setDraft: (v: string) => void;
-  setTab: (t: Tab) => void;
-  setTransmitting: (on: boolean, label?: string) => void;
+  setPanel: (p: PanelId | null) => void;
+  setYaw: (deg: number) => void;
+  startTransmit: (kind: 'message' | 'range test') => void;
+  /** The transmission ended: played to the end, or stopped part-way. */
+  endTransmit: (completed: boolean) => void;
   setTxProgress: (f: number) => void;
   setListening: (on: boolean) => void;
   setMetrics: (m: { phase: ReceiverPhase; snrDb: number; noiseDb: number; level: number }) => void;
@@ -160,6 +175,9 @@ type Persisted = Pick<
   | 'ambientLang'
 > & { messages: StoredMessage[] };
 
+/** Past this the terrain's near corner swings under the controls. */
+export const YAW_LIMIT = 18;
+
 export const useStore = create<State>()(
   persist(
     (set) => ({
@@ -167,11 +185,13 @@ export const useStore = create<State>()(
       volume: 0.9,
       drive: 2.2,
       draft: '',
-      tab: 'transceiver',
+      panel: null,
+      yaw: -9,
 
       transmitting: false,
       txProgress: 0,
-      txLabel: '',
+      txKind: null,
+      sent: null,
 
       listening: false,
       phase: 'searching',
@@ -210,8 +230,18 @@ export const useStore = create<State>()(
       setVolume: (volume) => set({ volume }),
       setDrive: (drive) => set({ drive }),
       setDraft: (draft) => set({ draft }),
-      setTab: (tab) => set({ tab }),
-      setTransmitting: (transmitting, txLabel = '') => set({ transmitting, txLabel, txProgress: 0 }),
+      setPanel: (panel) => set({ panel }),
+      setYaw: (yaw) => set({ yaw: Math.max(-YAW_LIMIT, Math.min(YAW_LIMIT, yaw)) }),
+      startTransmit: (txKind) => set({ transmitting: true, txKind, txProgress: 0 }),
+      endTransmit: (completed) =>
+        set((s) => {
+          if (!s.transmitting) return s;
+          const idle = { transmitting: false, txKind: null, txProgress: 0 };
+          if (!completed || s.txKind !== 'message') return idle;
+          // The draft is locked while it plays, so it is still what was sent.
+          const at = Date.now();
+          return { ...idle, draft: '', sent: { id: `sent-${at}`, text: s.draft, at, profileId: s.profileId } };
+        }),
       setTxProgress: (txProgress) => set({ txProgress }),
       setListening: (listening) =>
         set(listening ? { listening } : { listening, phase: 'searching', progress: null, snrDb: -99, soundConfidence: 0 }),

@@ -21,6 +21,7 @@ import { applyChannel, type ChannelOptions } from './channel';
 import { detectCarrier, detectPeaks, estimateNoiseFloor, summarize, sweepChannels, describeBand } from '../src/dsp/spectrumScan';
 import { EmitterTracker, driftOf, type ProfileBand } from '../src/dsp/emitters';
 import { detectLanguage } from '../src/i18n/detect';
+import { COLUMNS, fillMicRow, loudestHz, mergeOutputRow } from '../src/viz/terrainRows';
 
 // The bundle runs from a temp dir, so resolve the worklet against the repo root.
 const workletSrc = readFileSync(join(process.cwd(), 'public', 'ww-demod.worklet.js'), 'utf8');
@@ -729,6 +730,49 @@ function testLanguageDetection() {
   check('A long clean sample is confident', detectLanguage(samples[1][1]).confidence > 0.6, detectLanguage(samples[1][1]).confidence.toFixed(2));
 }
 
+/* -------------------------------- terrain ------------------------------- */
+
+function testTerrain() {
+  console.log('\nTerrain');
+  const BINS = 256;
+  const NYQUIST = 24000;
+  const noise = (level: number) => Float32Array.from({ length: BINS }, () => level + (Math.random() - 0.5) * 8);
+  const row = new Float32Array(COLUMNS);
+
+  // Settle the floor on a noisy room first, as the live loop does.
+  const floor = new Float32Array(BINS).fill(NaN);
+  for (let i = 0; i < 60; i++) fillMicRow(row, noise(-85), floor);
+  const roomPeak = Math.max(...row);
+  check('An ordinary noisy room stays low', roomPeak < 0.25, roomPeak.toFixed(2));
+  check('Noise alone has no loudest pitch', loudestHz(row, NYQUIST) === null);
+
+  const tone = noise(-85);
+  tone[Math.round((18400 / NYQUIST) * BINS)] = -50;
+  fillMicRow(row, tone, floor);
+  const hz = loudestHz(row, NYQUIST);
+  check('A tone 35 dB up is found at its pitch', hz !== null && Math.abs(hz - 18400) < NYQUIST / COLUMNS, `${hz?.toFixed(0)} Hz`);
+
+  const silent = new Float32Array(BINS).fill(-Infinity);
+  const freshFloor = new Float32Array(BINS).fill(NaN);
+  fillMicRow(row, silent, freshFloor);
+  check('A silent input is flat, not NaN', row.every((v) => v === 0));
+
+  row.fill(0.4);
+  mergeOutputRow(row, silent);
+  check('Silent output leaves the microphone row alone', row.every((v) => Math.abs(v - 0.4) < 1e-6));
+  mergeOutputRow(row, new Float32Array(BINS).fill(0));
+  check('Heights never pass 1', row.every((v) => v > 0.9 && v <= 1));
+
+  const strength = (db: number) => {
+    const s = noise(-100);
+    s[200] = db;
+    row.fill(0);
+    mergeOutputRow(row, s);
+    return Math.max(...row);
+  };
+  check('Louder is always taller, even near the top', strength(0) > strength(-15) && strength(-15) > strength(-30));
+}
+
 testCodecs();
 testProfiles();
 testSpectrumScan();
@@ -741,6 +785,7 @@ testNoiseFloor();
 testFalsePositives();
 testAirtime();
 testLongMessage();
+testTerrain();
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

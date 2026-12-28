@@ -16,7 +16,7 @@ export function useEngineBridge() {
       onSampleRate: (r) => useStore.getState().setSampleRate(r),
       onTransmitProgress: (f) => {
         useStore.getState().setTxProgress(f);
-        if (f >= 1) useStore.getState().setTransmitting(false);
+        if (f >= 1) useStore.getState().endTransmit(true);
       },
       onMessage: (m) => {
         const state = useStore.getState();
@@ -31,7 +31,7 @@ export function useEngineBridge() {
             particleCount: 40,
             spread: 60,
             origin: { y: 0.8 },
-            colors: ['#06b6d4', '#a855f7', '#10b981', '#f59e0b', '#ffffff'],
+            colors: ['#FFC76E', '#FB8450', '#DB4C74', '#7A3390', '#FFF4EA'],
             disableForReducedMotion: true,
           });
         } catch {

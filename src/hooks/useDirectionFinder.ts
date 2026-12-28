@@ -17,7 +17,9 @@ export function useDirectionFinder() {
       })),
     );
 
-  const compassSupported = typeof window !== 'undefined' && 'DeviceOrientationEvent' in window;
+  // Only iOS asks first; everywhere else the heading simply arrives, or never does.
+  const compassNeedsPermission =
+    typeof DeviceOrientationEvent !== 'undefined' && 'requestPermission' in DeviceOrientationEvent;
   const [compassActive, setCompassActive] = useState(false);
 
   // Subscribe to direction updates (a few per second, and only with a stereo track).
@@ -86,7 +88,7 @@ export function useDirectionFinder() {
     bearing: soundBearing,
     confidence: soundConfidence,
     compassHeading,
-    compassSupported,
+    compassNeedsPermission,
     compassActive,
     available: doaAvailable,
     listening,

@@ -1,88 +1,31 @@
 import { type ReactNode, useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
 
-export function Panel({
-  children,
-  className = '',
-  highlight = false,
-  cornerMarks = true,
-}: {
-  children: ReactNode;
-  className?: string;
-  highlight?: boolean;
-  cornerMarks?: boolean;
-}) {
+/** A titled stretch of a sheet. Spacing separates sections, not boxes. */
+export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <section
-      className={`panel relative p-3.5 sm:p-5 transition-all duration-300 ${
-        cornerMarks ? 'corner-mark corner-mark-tl corner-mark-br' : ''
-      } ${
-        highlight ? 'border-white/25 shadow-2xl neon-glow' : ''
-      } ${className}`}
-    >
-      {highlight && (
-        <div
-          className="pointer-events-none absolute -right-24 -top-24 h-48 w-48 rounded-full opacity-20 blur-3xl"
-          style={{ background: 'var(--accent)' }}
-          aria-hidden
-        />
-      )}
+    <section className="mt-8 first:mt-0">
+      <div className="mb-3 flex min-h-7 items-center justify-between gap-3">
+        <h3 className="text-lg font-semibold text-cream">{title}</h3>
+        {aside}
+      </div>
       {children}
     </section>
   );
 }
 
-export function PanelTitle({
-  children,
-  hint,
-  icon,
-}: {
-  children: ReactNode;
-  hint?: ReactNode;
-  icon?: ReactNode;
-}) {
+export function Note({ children, tone = 'plain' }: { children: ReactNode; tone?: 'plain' | 'warn' }) {
   return (
-    <header className="mb-3.5 sm:mb-4 flex items-center justify-between gap-2.5 border-b border-white/[0.08] pb-2.5 sm:pb-3">
-      <div className="flex items-center gap-2 min-w-0">
-        {icon && (
-          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-white/[0.04] border border-white/10 accent-text">
-            {icon}
-          </div>
-        )}
-        <h2 className="text-[0.68rem] sm:text-[0.72rem] font-extrabold uppercase tracking-[0.18em] text-white/80 truncate">
-          {children}
-        </h2>
-      </div>
-      {hint ? (
-        <span className="num shrink-0 rounded-md bg-white/[0.04] px-2 sm:px-2.5 py-0.5 text-[0.62rem] sm:text-[0.68rem] font-bold text-white/60 border border-white/[0.08] tracking-wider">
-          {hint}
-        </span>
-      ) : null}
-    </header>
+    <div className={`text-sm leading-relaxed ${tone === 'warn' ? 'text-amber' : 'text-lilac'}`}>{children}</div>
   );
 }
 
-export function Stat({
-  label,
-  value,
-  unit,
-  icon,
-}: {
-  label: string;
-  value: ReactNode;
-  unit?: string;
-  icon?: ReactNode;
-}) {
+/** Name and value on one line; stack several inside a <dl>. */
+export function Fact({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="min-w-0 rounded-xl bg-white/[0.03] border border-white/[0.06] p-2 sm:p-2.5 transition-all duration-200 hover:bg-white/[0.06] hover:border-white/15">
-      <div className="flex items-center gap-1 truncate text-[0.58rem] sm:text-[0.62rem] font-bold uppercase tracking-[0.14em] text-white/45">
-        {icon && <span className="opacity-75 accent-text shrink-0">{icon}</span>}
-        <span className="truncate">{label}</span>
-      </div>
-      <div className="num mt-0.5 sm:mt-1 flex items-baseline gap-1 truncate text-[0.82rem] sm:text-base font-bold text-white">
-        <span className="truncate">{value}</span>
-        {unit ? <span className="text-[0.62rem] sm:text-[0.68rem] font-normal text-white/45 shrink-0">{unit}</span> : null}
-      </div>
+    <div className="flex items-baseline justify-between gap-4 py-1.5 text-[0.95rem]">
+      <dt className="text-lilac">{label}</dt>
+      <dd className="num min-w-0 text-right font-semibold text-cream">{value}</dd>
     </div>
   );
 }
@@ -91,67 +34,26 @@ interface ButtonProps {
   children: ReactNode;
   onClick?: () => void;
   disabled?: boolean;
-  variant?: 'accent' | 'ghost' | 'danger' | 'secondary';
-  size?: 'sm' | 'md' | 'lg';
+  variant?: 'accent' | 'plain' | 'danger';
   className?: string;
-  title?: string;
-  type?: 'button' | 'submit' | 'reset';
   icon?: ReactNode;
-  scanline?: boolean;
 }
 
-export function Button({
-  children,
-  onClick,
-  disabled,
-  variant = 'ghost',
-  size = 'md',
-  className = '',
-  title,
-  type = 'button',
-  icon,
-  scanline = false,
-}: ButtonProps) {
-  const base =
-    'no-tap inline-flex items-center justify-center gap-2 rounded-xl font-bold transition-all duration-200 ' +
-    'disabled:cursor-not-allowed disabled:opacity-40 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 select-none';
-
-  const sizes =
-    size === 'lg'
-      ? 'min-h-[3.25rem] px-5 sm:px-6 text-sm sm:text-base tracking-wide'
-      : size === 'sm'
-      ? 'min-h-[2.25rem] px-2.5 sm:px-3 text-xs'
-      : 'min-h-[2.75rem] px-3.5 sm:px-4 text-xs sm:text-sm';
-
-  const variants: Record<string, string> = {
-    accent:
-      'text-slate-950 font-extrabold shadow-lg shadow-black/50 hover:brightness-110 active:brightness-95 hover:shadow-[0_0_25px_0_var(--accent-glow)] border border-white/20',
-    ghost:
-      'border border-white/12 bg-white/[0.04] text-white/85 hover:bg-white/[0.09] hover:border-white/25 active:bg-white/[0.14]',
-    secondary:
-      'border border-white/20 bg-white/[0.08] text-white hover:bg-white/[0.15] active:bg-white/[0.2]',
-    danger:
-      'border border-rose-500/40 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30 hover:border-rose-500/60 shadow-[0_0_15px_rgba(244,63,94,0.2)]',
+export function Button({ children, onClick, disabled, variant = 'plain', className = '', icon }: ButtonProps) {
+  const variants = {
+    accent: 'bg-amber text-plum-950 hover:bg-[#ffd68f]',
+    plain: 'bg-plum-700 text-cream hover:bg-plum-600',
+    danger: 'bg-transparent text-coral ring-1 ring-inset ring-coral/60 hover:bg-coral/15',
   };
-
   return (
     <button
-      type={type}
-      title={title}
+      type="button"
       onClick={onClick}
       disabled={disabled}
-      style={
-        variant === 'accent'
-          ? {
-              background: 'var(--accent)',
-              outlineColor: 'var(--accent)',
-            }
-          : undefined
-      }
-      className={`${base} ${sizes} ${variants[variant]} ${scanline ? 'scanline' : ''} ${className}`}
+      className={`no-tap inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-5 text-[0.95rem] font-semibold transition-colors disabled:opacity-50 ${variants[variant]} ${className}`}
     >
-      {icon && <span className="shrink-0">{icon}</span>}
-      <span className="truncate">{children}</span>
+      {icon && <span className="shrink-0" aria-hidden>{icon}</span>}
+      <span>{children}</span>
     </button>
   );
 }
@@ -164,7 +66,6 @@ export function Slider({
   step,
   onChange,
   format,
-  icon,
 }: {
   label: string;
   value: number;
@@ -172,20 +73,14 @@ export function Slider({
   max: number;
   step: number;
   onChange: (v: number) => void;
-  format: (v: number) => string;
-  icon?: ReactNode;
+  format?: (v: number) => string;
 }) {
   return (
-    <label className="block rounded-xl bg-white/[0.025] border border-white/[0.05] p-2.5 sm:p-3 transition hover:border-white/[0.1] hover:bg-white/[0.04]">
-      <div className="mb-1.5 flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          {icon && <span className="accent-text opacity-90">{icon}</span>}
-          <span className="text-xs font-semibold text-white/75">{label}</span>
-        </div>
-        <span className="num rounded-md bg-white/[0.08] px-2 py-0.5 text-xs font-extrabold text-white border border-white/10">
-          {format(value)}
-        </span>
-      </div>
+    <label className="block">
+      <span className="flex items-baseline justify-between gap-3 text-[0.95rem]">
+        <span className="text-lilac">{label}</span>
+        {format && <span className="num font-semibold text-cream">{format(value)}</span>}
+      </span>
       <input
         type="range"
         min={min}
@@ -193,52 +88,125 @@ export function Slider({
         step={step}
         value={value}
         aria-label={label}
+        aria-valuetext={format?.(value)}
         onChange={(e) => onChange(Number(e.target.value))}
       />
     </label>
   );
 }
 
-export function Badge({
-  children,
-  tone = 'neutral',
-  icon,
+export function Toggle({
+  label,
+  hint,
+  checked,
+  onChange,
 }: {
-  children: ReactNode;
-  tone?: 'neutral' | 'accent' | 'warn' | 'success' | 'danger';
-  icon?: ReactNode;
+  label: string;
+  hint?: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
 }) {
-  const tones: Record<string, string> = {
-    neutral: 'border-white/12 bg-white/[0.04] text-white/75',
-    accent: 'border-transparent text-slate-950 font-extrabold',
-    warn: 'border-amber-400/40 bg-amber-400/15 text-amber-200',
-    success: 'border-emerald-400/40 bg-emerald-400/15 text-emerald-200',
-    danger: 'border-rose-400/40 bg-rose-400/15 text-rose-200',
-  };
-
+  const hintId = useId();
   return (
-    <span
-      style={tone === 'accent' ? { background: 'var(--accent)' } : undefined}
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[0.65rem] sm:text-[0.68rem] font-bold transition tracking-wide ${tones[tone]}`}
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      aria-describedby={hint ? hintId : undefined}
+      onClick={() => onChange(!checked)}
+      className="no-tap flex min-h-11 w-full items-center justify-between gap-4 py-2 text-left"
     >
-      {icon && <span className="shrink-0">{icon}</span>}
-      <span>{children}</span>
-    </span>
+      <span className="min-w-0">
+        <span className="block text-[0.95rem] font-semibold text-cream">{label}</span>
+        {hint && <span id={hintId} className="mt-0.5 block text-sm leading-snug text-lilac">{hint}</span>}
+      </span>
+      <span
+        aria-hidden
+        className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${checked ? 'bg-amber' : 'bg-plum-600'}`}
+      >
+        <span
+          className={`absolute left-1 top-1 h-5 w-5 rounded-full transition-transform ${
+            checked ? 'translate-x-5 bg-plum-950' : 'bg-lilac'
+          }`}
+        />
+      </span>
+    </button>
   );
 }
+
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  options: Array<{ value: T; label: string }>;
+  value: T;
+  onChange: (v: T) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <div role="group" aria-label={ariaLabel} className="flex gap-1 rounded-full bg-plum-950 p-1">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          aria-pressed={o.value === value}
+          onClick={() => onChange(o.value)}
+          className={`no-tap min-h-11 min-w-0 flex-1 rounded-full px-2 text-sm font-semibold transition-colors ${
+            o.value === value ? 'bg-amber text-plum-950' : 'text-lilac hover:text-cream'
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Select({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  options: Array<{ value: string; label: string }>;
+}) {
+  return (
+    <label className="block min-w-0">
+      <span className="mb-1.5 block text-[0.95rem] text-lilac">{label}</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-12 w-full rounded-xl bg-plum-700 px-3 text-base font-semibold text-cream"
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value} className="bg-plum-900">
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+const FOCUSABLE =
+  'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
 
 export function Modal({
   isOpen,
   onClose,
   title,
   children,
-  icon,
 }: {
   isOpen: boolean;
   onClose: () => void;
   title: string;
   children: ReactNode;
-  icon?: ReactNode;
 }) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -256,16 +224,13 @@ export function Modal({
     if (!isOpen) return;
     const opener = document.activeElement as HTMLElement | null;
     const dialog = dialogRef.current;
-    const focusables = () =>
-      Array.from(
-        dialog?.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
-        ) ?? [],
-      );
+    const focusables = () => Array.from(dialog?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
     (focusables()[0] ?? dialog)?.focus();
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // The sheet underneath listens for Escape too; only one layer closes.
+        e.stopImmediatePropagation();
         onCloseRef.current();
         return;
       }
@@ -282,9 +247,9 @@ export function Modal({
         first.focus();
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
       opener?.focus?.();
     };
   }, [isOpen]);
@@ -292,129 +257,92 @@ export function Modal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
-      <div
-        className="fixed inset-0 bg-black/80 backdrop-blur-md transition-opacity"
-        onClick={onClose}
-        aria-hidden="true"
-      />
+    <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+      <div className="fixed inset-0 bg-plum-950/80" onClick={onClose} aria-hidden="true" />
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="panel relative z-10 max-h-[88vh] w-full max-w-2xl overflow-y-auto border border-white/20 bg-[#070d1a]/95 p-4 sm:p-6 shadow-2xl neon-glow outline-none"
+        className="relative z-10 max-h-[88dvh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-plum-900 p-5 outline-none sm:p-8"
       >
-        <div className="mb-3.5 sm:mb-4 flex items-center justify-between border-b border-white/10 pb-3">
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            {icon && <span className="accent-text flex items-center shrink-0">{icon}</span>}
-            <h3 id={titleId} className="text-sm sm:text-lg font-bold tracking-tight text-white truncate">
-              {title}
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close dialog"
-            className="rounded-lg p-2 text-white/50 transition hover:bg-white/10 hover:text-white"
-          >
-            <X className="h-5 w-5" />
-          </button>
+        <div className="mb-5 flex items-center justify-between gap-3">
+          <h2 id={titleId} className="text-2xl font-semibold tracking-tight text-cream">{title}</h2>
+          <CloseButton onClick={onClose} label="Close dialog" />
         </div>
-        <div>{children}</div>
+        {children}
       </div>
     </div>
   );
 }
 
-export function Toggle({
-  label,
-  hint,
-  checked,
-  onChange,
-  disabled,
-  icon,
-}: {
-  label: string;
-  hint?: string;
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  disabled?: boolean;
-  icon?: ReactNode;
-}) {
+export function CloseButton({ onClick, label }: { onClick: () => void; label: string }) {
   return (
     <button
       type="button"
-      role="switch"
-      aria-checked={checked}
+      onClick={onClick}
       aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`no-tap flex w-full items-center justify-between gap-3 rounded-xl border p-2.5 text-left transition-all disabled:opacity-40 ${
-        checked
-          ? 'border-white/25 bg-white/[0.07]'
-          : 'border-white/[0.06] bg-white/[0.025] hover:border-white/15 hover:bg-white/[0.05]'
-      }`}
+      className="no-tap flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-plum-700 text-cream transition-colors hover:bg-plum-600"
     >
-      <span className="min-w-0">
-        <span className="flex items-center gap-1.5 text-xs font-bold text-white/85">
-          {icon && <span className="accent-text shrink-0">{icon}</span>}
-          <span className="truncate">{label}</span>
-        </span>
-        {hint && <span className="mt-0.5 block text-[0.62rem] leading-tight text-white/45">{hint}</span>}
-      </span>
-      <span
-        className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
-          checked ? 'border-transparent' : 'border-white/15 bg-white/10'
-        }`}
-        style={checked ? { background: 'var(--accent)' } : undefined}
-      >
-        <span
-          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${
-            checked ? 'left-[1.15rem]' : 'left-0.5'
-          }`}
-        />
-      </span>
+      <X className="h-5 w-5" aria-hidden />
     </button>
   );
 }
 
-export function Segmented<T extends string>({
-  options,
-  value,
-  onChange,
-  ariaLabel,
+/**
+ * A sheet over the terrain: a column on the right on wide screens, the whole
+ * screen on a phone. Content stays mounted while closed, because the scanner
+ * and the translator both keep working in the background.
+ */
+export function Sheet({
+  isOpen,
+  onClose,
+  title,
+  children,
 }: {
-  options: Array<{ value: T; label: string; icon?: ReactNode }>;
-  value: T;
-  onChange: (v: T) => void;
-  ariaLabel: string;
+  isOpen: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
 }) {
+  const titleId = useId();
+  const ref = useRef<HTMLElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const sheet = ref.current;
+    sheet?.querySelector<HTMLElement>('button')?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      // Switching straight to another sheet has already moved focus on purpose.
+      const active = document.activeElement;
+      if (!active || active === document.body || sheet?.contains(active)) opener?.focus?.();
+    };
+  }, [isOpen]);
+
   return (
-    <div
-      role="group"
-      aria-label={ariaLabel}
-      className="flex gap-1 rounded-xl border border-white/[0.08] bg-black/40 p-1"
+    <aside
+      ref={ref}
+      hidden={!isOpen}
+      role="dialog"
+      aria-labelledby={titleId}
+      className="no-print safe-t safe-b fixed inset-y-0 right-0 z-30 w-full overflow-y-auto overscroll-contain bg-plum-900 px-5 [--pad:20px] sm:px-7 lg:w-[460px]"
     >
-      {options.map((o) => {
-        const active = o.value === value;
-        return (
-          <button
-            key={o.value}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onChange(o.value)}
-            className={`no-tap flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[0.68rem] font-bold uppercase tracking-wider transition-all ${
-              active ? 'bg-white/[0.1] text-white shadow' : 'text-white/45 hover:bg-white/[0.05] hover:text-white/75'
-            }`}
-            style={active ? { color: 'var(--accent)', borderColor: 'var(--accent)' } : undefined}
-          >
-            <span className="shrink-0">{o.icon}</span>
-            <span className="truncate">{o.label}</span>
-          </button>
-        );
-      })}
-    </div>
+      <div className="mb-6 flex items-center justify-between gap-3">
+        <h2 id={titleId} className="text-3xl font-semibold tracking-tight text-cream">{title}</h2>
+        <CloseButton onClick={onClose} label={`Close ${title.toLowerCase()}`} />
+      </div>
+      {children}
+    </aside>
   );
 }

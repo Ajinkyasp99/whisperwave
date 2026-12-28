@@ -181,7 +181,8 @@ src/audio/
 src/i18n/
   detect.ts                  offline language identification
   translate.ts               on-device Translator bridge, with honest fallbacks
-src/components/              UI, spectrum/waterfall, band scope, printable receipt
+src/viz/                     terrain: spectrum rows and the canvas renderer
+src/components/              UI, live terrain, band scope, printable receipt
 ```
 
 The worklet is plain JavaScript served straight from `public/` so it loads
